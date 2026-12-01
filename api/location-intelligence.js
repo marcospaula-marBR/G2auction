@@ -11,7 +11,8 @@
 import { createClient } from '@supabase/supabase-js';
 import {
   resolveGeminiApiKey,
-  getGeminiModelsToTry,
+  discoverGeminiModels,
+  isTerminalAuthError,
   extractGeminiResponseText,
   extractJsonFromGeminiText,
   formatGeminiError,
@@ -370,8 +371,12 @@ export function buildDeterministicLocationFallback({
   };
 }
 
-async function callGeminiLocationIntelligence({ apiKey, info, ibge, internalStats }) {
-  const modelsToTry = getGeminiModelsToTry();
+async function callGeminiLocationIntelligence({ apiKey, envContext, info, ibge, internalStats }) {
+  const discovery = await discoverGeminiModels(apiKey, process.env, envContext);
+  if (!discovery.ok && discovery.authError) {
+    return { ok: false, errorDetail: discovery.errorDetail };
+  }
+  const modelsToTry = discovery.models;
   let lastErrorDetail = null;
 
   const prompt = `Você é um analista sênior de inteligência urbana e mercado imobiliário no Brasil (G2 Auction AI).
@@ -480,8 +485,8 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
 
         if (!resp.ok) {
           const errText = await resp.text().catch(() => '');
-          lastErrorDetail = formatGeminiError(resp.status, errText, model);
-          if (resp.status === 401 || resp.status === 403) {
+          lastErrorDetail = formatGeminiError(resp.status, errText, model, envContext);
+          if (isTerminalAuthError(resp.status, errText)) {
             return { ok: false, errorDetail: lastErrorDetail };
           }
           continue;
@@ -610,7 +615,8 @@ export default async function handler(req, res) {
     ]);
     const officialLinks = buildOfficialLinks(info, ibge);
 
-    const { apiKey: geminiApiKey, envVarName } = resolveGeminiApiKey();
+    const { apiKey: geminiApiKey, envVarName, looksLikeGoogleKey } = resolveGeminiApiKey();
+    const envContext = { envVarName, looksLikeGoogleKey };
 
     let aiRes = null;
     let aiDiagnostic = {
@@ -622,6 +628,7 @@ export default async function handler(req, res) {
     if (geminiApiKey) {
       const attempt = await callGeminiLocationIntelligence({
         apiKey: geminiApiKey,
+        envContext,
         info,
         ibge,
         internalStats,

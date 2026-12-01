@@ -3,7 +3,7 @@
  * POST /api/ai-investment-report
  *
  * Combina:
- *  1) Google Gemini (gemini-2.5-flash / fallback gemini-2.0-flash) com Google Search Grounding ao vivo
+ *  1) Google Gemini (geração 3.0+ dinâmica com fallback seguro) com Google Search Grounding ao vivo
  *  2) IBGE API (população e microrregião oficial do município)
  *  3) Banco Central SGS (CDI e IPCA oficiais)
  *  4) Comparáveis internos da base G2Auction no Supabase
@@ -12,7 +12,8 @@
 import { createClient } from '@supabase/supabase-js';
 import {
   resolveGeminiApiKey,
-  getGeminiModelsToTry,
+  discoverGeminiModels,
+  isTerminalAuthError,
   extractGeminiResponseText,
   extractJsonFromGeminiText,
   formatGeminiError,
@@ -718,6 +719,7 @@ function extractGarageAndFloorServer(rawProp) {
 // =====================================================================
 async function callGeminiCommittee({
   apiKey,
+  envContext,
   propertiesContext,
   regionsContext,
   strategy,
@@ -727,7 +729,11 @@ async function callGeminiCommittee({
   bcbBenchmark,
   customNotes,
 }) {
-  const modelsToTry = getGeminiModelsToTry();
+  const discovery = await discoverGeminiModels(apiKey, process.env, envContext);
+  if (!discovery.ok && discovery.authError) {
+    return { ok: false, errorDetail: discovery.errorDetail };
+  }
+  const modelsToTry = discovery.models;
   let lastErrorDetail = null;
 
   const prompt = `Você é o Comitê Sênior de Investimentos em Leilões Imobiliários no Brasil (G2 Auction AI).
@@ -861,8 +867,8 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
 
         if (!resp.ok) {
           const errText = await resp.text().catch(() => '');
-          lastErrorDetail = formatGeminiError(resp.status, errText, model);
-          if (resp.status === 401 || resp.status === 403) {
+          lastErrorDetail = formatGeminiError(resp.status, errText, model, envContext);
+          if (isTerminalAuthError(resp.status, errText)) {
             return { ok: false, errorDetail: lastErrorDetail };
           }
           continue;
@@ -1202,7 +1208,8 @@ export default async function handler(req, res) {
       maxSafeBidBrl: ep.financial.maxSafeBid,
     }));
 
-    const { apiKey: geminiApiKey, envVarName } = resolveGeminiApiKey();
+    const { apiKey: geminiApiKey, envVarName, looksLikeGoogleKey } = resolveGeminiApiKey();
+    const envContext = { envVarName, looksLikeGoogleKey };
 
     let aiResult = null;
     let aiDiagnostic = {
@@ -1214,6 +1221,7 @@ export default async function handler(req, res) {
     if (geminiApiKey) {
       const attempt = await callGeminiCommittee({
         apiKey: geminiApiKey,
+        envContext,
         propertiesContext: propertiesContextForAi,
         regionsContext,
         strategy,

@@ -1,8 +1,11 @@
 /**
  * Helper compartilhado para integração com a API Google Gemini nas funções serverless.
- * Resolve chaves de API de forma case-insensitive (ex: GEMINI_API_KEY, Gemini_API_Key, etc.),
- * extrai respostas filtrando tokens de raciocínio (thought: true) e formata diagnósticos seguros.
+ * - Exige exclusivamente modelos da geração Gemini 3.0 ou superior (sem 2.0 / 2.5).
+ * - Descobre dinamicamente os modelos disponíveis na conta via /v1beta/models.
+ * - Resolve e sanitiza chaves de API de forma case-insensitive, priorizando prefixo AIza.
+ * - Filtra partes de raciocínio (thought: true) e formata diagnósticos seguros.
  */
+import crypto from 'node:crypto';
 
 const EXPLICIT_KEY_NAMES = [
   'GEMINI_API_KEY',
@@ -14,8 +17,29 @@ const EXPLICIT_KEY_NAMES = [
   'GEMINI_KEY',
 ];
 
+export const DEFAULT_MODELS_V3_PLUS = [
+  'gemini-3-flash-preview',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-3.1-pro-preview',
+  'gemini-3-pro-preview',
+];
+
+const EXCLUDED_MODEL_VARIANTS_RE =
+  /tts|image|audio|live|embedding|robotics|computer-use|deep-research|veo|imagen|aqa/i;
+
+const MODEL_DISCOVERY_CACHE = new Map();
+const MODEL_DISCOVERY_TTL_MS = 10 * 60 * 1000;
+
+function sanitizeKeyValue(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/[\r\n]+/g, '')
+    .trim();
+}
+
 function isValidApiKeyValue(raw) {
-  const val = String(raw || '').trim();
+  const val = sanitizeKeyValue(raw);
   if (!val || val.length < 10) return false;
   if (/^(?:your_api_key|sua_chave|placeholder|undefined|null|<.*>)$/i.test(val)) return false;
   return true;
@@ -23,34 +47,183 @@ function isValidApiKeyValue(raw) {
 
 export function resolveGeminiApiKey(env = process.env) {
   if (!env || typeof env !== 'object') {
-    return { apiKey: '', envVarName: null };
+    return { apiKey: '', envVarName: null, looksLikeGoogleKey: false };
   }
 
+  const candidates = [];
+  const seenNames = new Set();
+
+  const pushCandidate = (keyName, rawVal) => {
+    if (seenNames.has(keyName)) return;
+    if (!isValidApiKeyValue(rawVal)) return;
+    seenNames.add(keyName);
+    const cleaned = sanitizeKeyValue(rawVal);
+    candidates.push({
+      apiKey: cleaned,
+      envVarName: keyName,
+      looksLikeGoogleKey: cleaned.startsWith('AIza'),
+    });
+  };
+
   for (const keyName of EXPLICIT_KEY_NAMES) {
-    if (Object.prototype.hasOwnProperty.call(env, keyName) && isValidApiKeyValue(env[keyName])) {
-      return { apiKey: String(env[keyName]).trim(), envVarName: keyName };
+    if (Object.prototype.hasOwnProperty.call(env, keyName)) {
+      pushCandidate(keyName, env[keyName]);
     }
   }
 
   for (const [k, v] of Object.entries(env)) {
     if (/^(?:vite_)?(?:google_)?gemini.*key$/i.test(k) || /^(?:vite_)?google_api_key$/i.test(k)) {
-      if (isValidApiKeyValue(v)) {
-        return { apiKey: String(v).trim(), envVarName: k };
-      }
+      pushCandidate(k, v);
     }
   }
 
-  return { apiKey: '', envVarName: null };
+  if (candidates.length === 0) {
+    return { apiKey: '', envVarName: null, looksLikeGoogleKey: false };
+  }
+
+  const preferred = candidates.find((c) => c.looksLikeGoogleKey) || candidates[0];
+  return preferred;
+}
+
+export function isGemini3OrHigher(modelId) {
+  const clean = String(modelId || '')
+    .replace(/^models\//i, '')
+    .trim();
+  const m = clean.match(/^gemini-(\d+)(?:\.(\d+))?/i);
+  if (!m) return false;
+  return Number(m[1]) >= 3;
+}
+
+function parseVersionSortTuple(modelId) {
+  const clean = String(modelId || '')
+    .replace(/^models\//i, '')
+    .trim();
+  const m = clean.match(/^gemini-(\d+)(?:\.(\d+))?/i);
+  const major = m ? Number(m[1]) : 0;
+  const minor = m && m[2] ? Number(m[2]) : 0;
+  const isStable = !/preview|exp/i.test(clean) ? 1 : 0;
+  let tierScore = 1;
+  if (/flash-lite/i.test(clean)) tierScore = 2;
+  else if (/flash/i.test(clean)) tierScore = 3;
+  else if (/pro/i.test(clean)) tierScore = 1;
+  return { major, minor, isStable, tierScore };
 }
 
 export function getGeminiModelsToTry(env = process.env) {
-  const envModel = String(env?.GEMINI_MODEL || env?.Gemini_Model || '').trim();
+  const envModel = String(env?.GEMINI_MODEL || env?.Gemini_Model || '')
+    .replace(/^models\//i, '')
+    .trim();
   const rawList = [
-    envModel || 'gemini-2.5-flash',
-    'gemini-2.0-flash',
-    'gemini-2.5-flash-lite',
+    ...(envModel && isGemini3OrHigher(envModel) ? [envModel] : []),
+    ...DEFAULT_MODELS_V3_PLUS,
   ];
-  return Array.from(new Set(rawList.filter(Boolean)));
+  return Array.from(new Set(rawList.filter((m) => isGemini3OrHigher(m))));
+}
+
+export function rankAndFilterV3Models(apiModelsList) {
+  if (!Array.isArray(apiModelsList)) return [];
+  const filtered = [];
+  const seen = new Set();
+
+  for (const item of apiModelsList) {
+    const id = String(item?.name || item?.id || '')
+      .replace(/^models\//i, '')
+      .trim();
+    if (!id || seen.has(id)) continue;
+    if (!isGemini3OrHigher(id)) continue;
+    if (EXCLUDED_MODEL_VARIANTS_RE.test(id)) continue;
+
+    const methods = item?.supportedGenerationMethods;
+    if (Array.isArray(methods) && !methods.includes('generateContent')) continue;
+
+    seen.add(id);
+    filtered.push(id);
+  }
+
+  return filtered.sort((a, b) => {
+    const ta = parseVersionSortTuple(a);
+    const tb = parseVersionSortTuple(b);
+    if (tb.major !== ta.major) return tb.major - ta.major;
+    if (tb.minor !== ta.minor) return tb.minor - ta.minor;
+    if (tb.isStable !== ta.isStable) return tb.isStable - ta.isStable;
+    if (tb.tierScore !== ta.tierScore) return tb.tierScore - ta.tierScore;
+    return a.localeCompare(b);
+  });
+}
+
+export function isTerminalAuthError(status, rawErrorText = '') {
+  if (status === 401 || status === 403) return true;
+  if (status === 400 && /API_KEY_INVALID|API key not valid/i.test(String(rawErrorText || ''))) {
+    return true;
+  }
+  return false;
+}
+
+export async function discoverGeminiModels(apiKey, env = process.env, envContext = {}) {
+  const staticFallback = getGeminiModelsToTry(env).slice(0, 4);
+  if (!apiKey) {
+    return { ok: true, authError: false, errorDetail: null, models: staticFallback };
+  }
+
+  const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 12);
+  const envModel = String(env?.GEMINI_MODEL || env?.Gemini_Model || '')
+    .replace(/^models\//i, '')
+    .trim();
+  const cacheKey = `${keyHash}:${isGemini3OrHigher(envModel) ? envModel : ''}`;
+  const cached = MODEL_DISCOVERY_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ok: true, authError: false, errorDetail: null, models: cached.models };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
+        apiKey
+      )}&pageSize=100`,
+      { headers: { Accept: 'application/json' }, signal: controller.signal }
+    );
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      if (isTerminalAuthError(resp.status, errText)) {
+        return {
+          ok: false,
+          authError: true,
+          errorDetail: formatGeminiError(resp.status, errText, 'models.list', envContext),
+          models: [],
+        };
+      }
+      return { ok: true, authError: false, errorDetail: null, models: staticFallback };
+    }
+
+    const data = await resp.json();
+    const ranked = rankAndFilterV3Models(data?.models);
+    const combined = Array.from(
+      new Set([
+        ...(envModel && isGemini3OrHigher(envModel) ? [envModel] : []),
+        ...ranked,
+        ...DEFAULT_MODELS_V3_PLUS,
+      ])
+    )
+      .filter((m) => isGemini3OrHigher(m))
+      .slice(0, 4);
+
+    if (combined.length > 0) {
+      MODEL_DISCOVERY_CACHE.set(cacheKey, {
+        models: combined,
+        expiresAt: Date.now() + MODEL_DISCOVERY_TTL_MS,
+      });
+      return { ok: true, authError: false, errorDetail: null, models: combined };
+    }
+  } catch {
+    // Em erro de rede/timeout, usa fallback estático >= 3.0
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return { ok: true, authError: false, errorDetail: null, models: staticFallback };
 }
 
 export function extractGeminiResponseText(data) {
@@ -95,7 +268,7 @@ export function extractJsonFromGeminiText(rawText) {
   }
 }
 
-export function formatGeminiError(status, rawErrorText = '', model = '') {
+export function formatGeminiError(status, rawErrorText = '', model = '', envContext = {}) {
   const cleanMsg = String(rawErrorText || '')
     .replace(/key=[^&\s"']+/gi, 'key=***')
     .replace(/AIza[0-9A-Za-z_-]{15,}/g, 'AIza***')
@@ -115,12 +288,20 @@ export function formatGeminiError(status, rawErrorText = '', model = '') {
   }
 
   const prefix = model ? `[${model}] ` : '';
+  const varNote = envContext?.envVarName ? ` (variável lida: ${envContext.envVarName})` : '';
+  const formatWarning =
+    envContext && envContext.envVarName && envContext.looksLikeGoogleKey === false
+      ? ' — Atenção: o valor salvo não começa com "AIza" (padrão Google AI Studio).'
+      : '';
+
+  if (isTerminalAuthError(status, rawErrorText)) {
+    return `${prefix}Chave Gemini inválida, expirada ou sem permissão (HTTP ${status}${
+      apiMessage ? `: ${apiMessage}` : ''
+    })${varNote}${formatWarning}`;
+  }
 
   if (status === 400) {
     return `${prefix}Requisição rejeitada pela API Gemini (HTTP 400${apiMessage ? `: ${apiMessage}` : ''}).`;
-  }
-  if (status === 401 || status === 403) {
-    return `${prefix}Chave Gemini inválida, expirada ou sem permissão/faturamento habilitado (HTTP ${status}).`;
   }
   if (status === 404) {
     return `${prefix}Modelo Gemini não encontrado ou indisponível (HTTP 404).`;

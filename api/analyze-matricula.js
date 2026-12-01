@@ -9,7 +9,8 @@
 import { createClient } from '@supabase/supabase-js';
 import {
   resolveGeminiApiKey,
-  getGeminiModelsToTry,
+  discoverGeminiModels,
+  isTerminalAuthError,
   extractGeminiResponseText,
   extractJsonFromGeminiText,
   formatGeminiError,
@@ -116,8 +117,12 @@ function buildOfficialUrls({ source, sourcePropertyId, state, matriculaUrl, sour
   return { officialMatriculaUrl, officialPropertyPageUrl };
 }
 
-async function callGeminiAnalyzeMatricula({ apiKey, pdfBase64, fileName }) {
-  const modelsToTry = getGeminiModelsToTry();
+async function callGeminiAnalyzeMatricula({ apiKey, envContext, pdfBase64, fileName }) {
+  const discovery = await discoverGeminiModels(apiKey, process.env, envContext);
+  if (!discovery.ok && discovery.authError) {
+    return { ok: false, errorDetail: discovery.errorDetail };
+  }
+  const modelsToTry = discovery.models;
   let lastErrorDetail = null;
 
   const prompt = `Você é um auditor sênior de cartório e engenharia imobiliária no Brasil.
@@ -184,8 +189,8 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
 
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '');
-        lastErrorDetail = formatGeminiError(resp.status, errText, model);
-        if (resp.status === 401 || resp.status === 403) {
+        lastErrorDetail = formatGeminiError(resp.status, errText, model, envContext);
+        if (isTerminalAuthError(resp.status, errText)) {
           return { ok: false, errorDetail: lastErrorDetail };
         }
         continue;
@@ -347,7 +352,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const { apiKey: geminiApiKey } = resolveGeminiApiKey();
+    const { apiKey: geminiApiKey, envVarName, looksLikeGoogleKey } = resolveGeminiApiKey();
 
     if (!geminiApiKey) {
       return res.status(500).json({
@@ -359,6 +364,7 @@ export default async function handler(req, res) {
 
     const aiRes = await callGeminiAnalyzeMatricula({
       apiKey: geminiApiKey,
+      envContext: { envVarName, looksLikeGoogleKey },
       pdfBase64: validPdfBase64,
       fileName,
     });
