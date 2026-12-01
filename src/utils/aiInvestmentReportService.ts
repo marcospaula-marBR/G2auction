@@ -161,6 +161,11 @@ export interface AiInvestmentReport {
   generatedAt: string;
   elapsedMs: number;
   aiMode: 'GEMINI_LIVE' | 'DETERMINISTIC_FALLBACK';
+  aiDiagnostic?: {
+    status: 'OK' | 'KEY_MISSING' | 'API_ERROR' | string;
+    envVarName?: string | null;
+    detail?: string | null;
+  };
   modelUsed: string;
   usedWebGrounding: boolean;
   webSources: { title: string; url: string }[];

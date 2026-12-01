@@ -138,7 +138,7 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
     const steps = [
       'Consultando CDI/IPCA (Banco Central) e dados IBGE das cidades...',
       'Cruzando comparáveis internos na base G2Auction...',
-      'Pesquisando mercado atual via Gemini + Google Search Grounding...',
+      'Pesquisando mercado atual com IA em fontes públicas...',
       'Consolidando matriz financeira em 3 cenários e parecer do Comitê...',
     ];
     let stepIdx = 0;
@@ -456,10 +456,12 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                     <Globe className="w-3 h-3" />
                     <span>
                       {activeReport.usedWebGrounding
-                        ? `Gemini + Google Search ao Vivo (${activeReport.modelUsed})`
+                        ? `IA + Pesquisa Web ao Vivo (${activeReport.modelUsed})`
                         : activeReport.aiMode === 'GEMINI_LIVE'
                         ? `Gemini IA (${activeReport.modelUsed})`
-                        : 'Motor Determinístico Local (configure GEMINI_API_KEY)'}
+                        : activeReport.aiDiagnostic?.status === 'API_ERROR'
+                        ? `Motor Determinístico Local (${activeReport.aiDiagnostic.detail || 'falha na API Gemini'})`
+                        : 'Motor Determinístico Local (chave Gemini ausente no servidor)'}
                     </span>
                   </span>
 

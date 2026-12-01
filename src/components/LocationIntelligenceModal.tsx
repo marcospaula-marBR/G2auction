@@ -19,6 +19,7 @@ import {
   ExternalLink,
   AlertTriangle,
   RefreshCw,
+  Landmark,
 } from 'lucide-react';
 import { useTenant } from '../config/tenant';
 
@@ -27,25 +28,34 @@ export interface LocationAiDossier {
   aiMode: 'GEMINI_LIVE' | 'DETERMINISTIC_FALLBACK' | string;
   modelUsed: string;
   usedWebGrounding: boolean;
+  hasAiRiskAudit?: boolean;
+  aiDiagnostic?: {
+    status: 'OK' | 'KEY_MISSING' | 'API_ERROR' | string;
+    envVarName?: string | null;
+    detail?: string | null;
+  } | null;
   locationLabel: string;
   ibge?: {
     city: string;
     uf: string;
     population: number | null;
+    densityHabKm2?: number | null;
+    gdpThousandsBrl?: number | null;
+    gdpPerCapitaBrl?: number | null;
+    gdpYear?: string | null;
     microrregiao: string | null;
     ibgeCode?: string | null;
+    panoramaUrl?: string | null;
   } | null;
   internalStats?: {
     cityActiveCount: number;
     neighborhoodActiveCount: number;
   };
-  quickAuditLinks?: {
-    floodNewsUrl: string;
-    powerOutageNewsUrl: string;
-    safetyNewsUrl: string;
-    reviewsSearchUrl: string;
-    infrastructureMapsUrl: string;
-  };
+  officialLinks?: {
+    ibgePanoramaUrl?: string | null;
+    sspSpUrl?: string | null;
+    mapsUrl?: string | null;
+  } | null;
   webSources?: { title: string; url: string }[];
   webQueries?: string[];
   overallLocationScore: number;
@@ -65,26 +75,26 @@ export interface LocationAiDossier {
     summary: string;
     highlights?: string[];
     complaints?: string[];
-  };
+  } | null;
   floodRisk?: {
-    level: 'BAIXO' | 'MODERADO' | 'ALTO' | 'CRITICO' | string;
+    level: 'BAIXO' | 'MODERADO' | 'ALTO' | 'CRITICO' | 'SEM_REGISTRO' | string;
     hasRecentNews?: boolean;
     summary: string;
     recentIncidents?: string[];
-  };
+  } | null;
   powerOutageRisk?: {
-    level: 'BAIXO' | 'MODERADO' | 'ALTO' | string;
+    level: 'BAIXO' | 'MODERADO' | 'ALTO' | 'SEM_REGISTRO' | string;
     utilityCompany?: string;
     hasRecentNews?: boolean;
     summary: string;
     recentIncidents?: string[];
-  };
+  } | null;
   safetyIndex?: {
-    level: 'ALTA' | 'MEDIA' | 'BAIXA' | string;
+    level: 'ALTA' | 'MEDIA' | 'BAIXA' | 'SEM_REGISTRO' | string;
     score0to10?: number | null;
     summary: string;
     riskFactors?: string[];
-  };
+  } | null;
   urbanInfrastructure?: {
     walkabilityScore0to10?: number | null;
     commerceAndServices?: string;
@@ -92,7 +102,7 @@ export interface LocationAiDossier {
     schoolsAndEducation?: string;
     healthAndHospitals?: string;
     leisureAndNoise?: string;
-  };
+  } | null;
   prePurchaseAlerts?: string[];
 }
 
@@ -107,7 +117,27 @@ function getRiskBadgeStyle(level?: string): string {
   if (up === 'ALTO' || up === 'CRITICO' || up === 'BAIXA' || up === 'ALTO_RISCO' || up === 'NEGATIVA') {
     return 'bg-red-50 text-red-800 border-red-200';
   }
+  if (up === 'SEM_REGISTRO' || up === 'SEM_DADOS') {
+    return 'bg-slate-100 text-slate-700 border-slate-300';
+  }
   return 'bg-amber-50 text-amber-800 border-amber-200';
+}
+
+function formatRiskLabel(level?: string): string {
+  const up = String(level || '').toUpperCase();
+  if (up === 'SEM_REGISTRO') return 'SEM REGISTRO';
+  if (up === 'SEM_DADOS') return 'SEM DADOS';
+  if (up === 'ALTO_RISCO') return 'ALTO RISCO';
+  return level || 'N/I';
+}
+
+function formatGdpBrl(gdpThousandsBrl?: number | null): string {
+  if (!gdpThousandsBrl || gdpThousandsBrl <= 0) return '—';
+  const totalBrl = gdpThousandsBrl * 1000;
+  if (totalBrl >= 1e9) {
+    return `R$ ${(totalBrl / 1e9).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} bi`;
+  }
+  return `R$ ${(totalBrl / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
 }
 
 export const LocationIntelligencePanel: React.FC<{
@@ -185,6 +215,12 @@ export const LocationIntelligencePanel: React.FC<{
     runLookup({ cacheOnly: true });
   }, [runLookup]);
 
+  const isAiLive = dossier?.aiMode === 'GEMINI_LIVE';
+  const ibgePanoramaHref =
+    dossier?.officialLinks?.ibgePanoramaUrl || dossier?.ibge?.panoramaUrl || null;
+  const sspSpHref = dossier?.officialLinks?.sspSpUrl || null;
+  const mapsHref = dossier?.officialLinks?.mapsUrl || null;
+
   return (
     <div className="space-y-4 text-xs">
       {/* Barra de Ação */}
@@ -192,10 +228,10 @@ export const LocationIntelligencePanel: React.FC<{
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-amber-300 font-black text-[10px] uppercase tracking-wider">
             <Globe className="w-3.5 h-3.5" />
-            <span>Raio-X IA de Localização, Liquidez &amp; Riscos Públicos</span>
+            <span>Raio-X IA de Localização, Liquidez &amp; Dados Oficiais</span>
           </div>
           <p className="text-[11px] text-slate-300 leading-snug">
-            Pesquisa ao vivo via Gemini + Google Search sobre liquidez, prazo médio de venda, avaliações do local, enchentes, falta de energia, segurança, comércio, transporte e escolas.
+            Pesquisa ao vivo com IA sobre liquidez, prazo médio de venda, reputação, riscos locais e infraestrutura, integrada aos dados públicos oficiais do IBGE.
           </p>
         </div>
 
@@ -241,7 +277,7 @@ export const LocationIntelligencePanel: React.FC<{
             Auditoria Pública Sob Demanda Pronta
           </div>
           <p className="text-slate-600 max-w-lg mx-auto leading-relaxed">
-            Clique em <strong>"Pesquisar Local &amp; Riscos com IA"</strong> acima para investigar em tempo real a liquidez da região, prazo médio de revenda, opiniões de moradores, histórico de enchentes/apagões, segurança e infraestrutura completa ao redor.
+            Clique em <strong>&quot;Pesquisar Local &amp; Riscos com IA&quot;</strong> acima para consultar em tempo real os indicadores oficiais do IBGE, liquidez da região, prazo médio de revenda, avaliações locais, enchentes, energia, segurança e infraestrutura urbana.
           </p>
         </div>
       )}
@@ -260,20 +296,22 @@ export const LocationIntelligencePanel: React.FC<{
                     dossier.overallVerdict
                   )}`}
                 >
-                  {dossier.overallVerdict}
+                  {formatRiskLabel(dossier.overallVerdict)}
                 </span>
                 <span
                   className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
                     dossier.usedWebGrounding
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : isAiLive
+                      ? 'bg-sky-50 text-sky-800 border-sky-200'
                       : 'bg-amber-50 text-amber-800 border-amber-200'
                   }`}
                 >
                   {dossier.usedWebGrounding
-                    ? `Gemini + Google Search (${dossier.modelUsed})`
-                    : dossier.aiMode === 'GEMINI_LIVE'
-                    ? `Gemini IA (${dossier.modelUsed})`
-                    : 'Base Local + Links Públicos'}
+                    ? `IA + Web ao Vivo (${dossier.modelUsed})`
+                    : isAiLive
+                    ? `IA (${dossier.modelUsed})`
+                    : 'Dados Oficiais + Base Local'}
                 </span>
                 {fromCache && (
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
@@ -291,10 +329,131 @@ export const LocationIntelligencePanel: React.FC<{
             </div>
 
             <p className="text-slate-700 leading-relaxed font-medium">{dossier.executiveSummary}</p>
+
+            {!isAiLive && dossier.aiDiagnostic && (
+              <div className="bg-amber-50/90 border border-amber-200 text-amber-950 rounded-xl p-3 flex items-start gap-2 text-[11px]">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <div className="font-black">
+                    {dossier.aiDiagnostic.status === 'API_ERROR'
+                      ? 'Falha na chamada à API Gemini — exibindo apenas dados oficiais verificados'
+                      : 'Pesquisa web IA não executada no servidor — exibindo apenas dados oficiais verificados'}
+                  </div>
+                  {dossier.aiDiagnostic.detail && (
+                    <div className="text-amber-900">
+                      Diagnóstico técnico: {dossier.aiDiagnostic.detail}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Liquidez & Prazo Médio de Venda + Reputação Local */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {/* Dados Públicos Oficiais (IBGE + Portais Públicos Oficiais) */}
+          {dossier.ibge && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-black text-slate-900 text-xs uppercase flex items-center gap-1.5">
+                  <Landmark className="w-4 h-4 text-sky-700" />
+                  <span>
+                    Dados Públicos Oficiais do Município — {dossier.ibge.city}/{dossier.ibge.uf} (IBGE)
+                  </span>
+                </span>
+                {dossier.ibge.ibgeCode && (
+                  <span className="text-[10px] font-bold text-slate-500">
+                    Código IBGE: {dossier.ibge.ibgeCode}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-slate-500 block">
+                    População (Censo IBGE)
+                  </span>
+                  <span className="font-black text-slate-900 text-sm">
+                    {dossier.ibge.population
+                      ? `${dossier.ibge.population.toLocaleString('pt-BR')} hab.`
+                      : 'N/I'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-slate-500 block">
+                    Densidade Demográfica
+                  </span>
+                  <span className="font-black text-slate-900 text-sm">
+                    {dossier.ibge.densityHabKm2
+                      ? `${dossier.ibge.densityHabKm2.toLocaleString('pt-BR', {
+                          maximumFractionDigits: 1,
+                        })} hab/km²`
+                      : 'N/I'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-slate-500 block">
+                    PIB Municipal {dossier.ibge.gdpYear ? `(${dossier.ibge.gdpYear})` : ''}
+                  </span>
+                  <span className="font-black text-slate-900 text-sm">
+                    {formatGdpBrl(dossier.ibge.gdpThousandsBrl)}
+                  </span>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-slate-500 block">
+                    PIB per capita est.
+                  </span>
+                  <span className="font-black text-slate-900 text-sm">
+                    {dossier.ibge.gdpPerCapitaBrl
+                      ? `R$ ${dossier.ibge.gdpPerCapitaBrl.toLocaleString('pt-BR')}`
+                      : 'N/I'}
+                  </span>
+                </div>
+              </div>
+
+              {(ibgePanoramaHref || sspSpHref || mapsHref) && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {ibgePanoramaHref && (
+                    <a
+                      href={ibgePanoramaHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 font-bold text-[11px] inline-flex items-center gap-1"
+                    >
+                      <span>IBGE Cidades@ (Panorama Oficial)</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {sspSpHref && (
+                    <a
+                      href={sspSpHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold text-[11px] inline-flex items-center gap-1"
+                    >
+                      <span>SSP/SP (Estatísticas Criminais Oficiais)</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {mapsHref && (
+                    <a
+                      href={mapsHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-[11px] inline-flex items-center gap-1"
+                    >
+                      <span>Ver Endereço &amp; Entorno no Maps</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Liquidez & Prazo Médio de Venda + Reputação Local (quando IA respondeu) */}
+          <div className={`grid grid-cols-1 ${isAiLive && dossier.localReputation ? 'md:grid-cols-2' : ''} gap-3`}>
             <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 shadow-2xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-black text-slate-900 text-xs uppercase flex items-center gap-1.5">
@@ -337,136 +496,147 @@ export const LocationIntelligencePanel: React.FC<{
               </p>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-black text-slate-900 text-xs uppercase flex items-center gap-1.5">
-                  <MessageSquareQuote className="w-4 h-4 text-indigo-600" />
-                  <span>Avaliações &amp; Reputação do Local</span>
-                </span>
-                <span
-                  className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${getRiskBadgeStyle(
-                    dossier.localReputation?.sentiment
-                  )}`}
-                >
-                  {dossier.localReputation?.sentiment || 'SEM_DADOS'}
-                </span>
+            {isAiLive && dossier.localReputation && (
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 shadow-2xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-black text-slate-900 text-xs uppercase flex items-center gap-1.5">
+                    <MessageSquareQuote className="w-4 h-4 text-indigo-600" />
+                    <span>Avaliações &amp; Reputação do Local</span>
+                  </span>
+                  <span
+                    className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${getRiskBadgeStyle(
+                      dossier.localReputation?.sentiment
+                    )}`}
+                  >
+                    {formatRiskLabel(dossier.localReputation?.sentiment)}
+                  </span>
+                </div>
+
+                <p className="text-slate-700 leading-relaxed">{dossier.localReputation?.summary}</p>
+
+                {dossier.localReputation?.highlights && dossier.localReputation.highlights.length > 0 && (
+                  <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-2.5 space-y-0.5">
+                    <span className="font-black text-[10px] uppercase text-emerald-900 block">
+                      Pontos positivos citados
+                    </span>
+                    <ul className="text-emerald-950 space-y-0.5">
+                      {dossier.localReputation.highlights.map((h, i) => (
+                        <li key={i}>• {h}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {dossier.localReputation?.complaints && dossier.localReputation.complaints.length > 0 && (
+                  <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-2.5 space-y-0.5">
+                    <span className="font-black text-[10px] uppercase text-amber-900 block">
+                      Pontos de atenção / Queixas
+                    </span>
+                    <ul className="text-amber-950 space-y-0.5">
+                      {dossier.localReputation.complaints.map((c, i) => (
+                        <li key={i}>• {c}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
-
-              <p className="text-slate-700 leading-relaxed">{dossier.localReputation?.summary}</p>
-
-              {dossier.localReputation?.highlights && dossier.localReputation.highlights.length > 0 && (
-                <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-2.5 space-y-0.5">
-                  <span className="font-black text-[10px] uppercase text-emerald-900 block">
-                    Pontos positivos citados
-                  </span>
-                  <ul className="text-emerald-950 space-y-0.5">
-                    {dossier.localReputation.highlights.map((h, i) => (
-                      <li key={i}>• {h}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {dossier.localReputation?.complaints && dossier.localReputation.complaints.length > 0 && (
-                <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-2.5 space-y-0.5">
-                  <span className="font-black text-[10px] uppercase text-amber-900 block">
-                    Pontos de atenção / Queixas
-                  </span>
-                  <ul className="text-amber-950 space-y-0.5">
-                    {dossier.localReputation.complaints.map((c, i) => (
-                      <li key={i}>• {c}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
+            )}
           </div>
 
-          {/* 3 Riscos Públicos: Enchentes, Falta de Energia e Segurança */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-black text-sky-900 flex items-center gap-1.5">
-                  <Droplets className="w-4 h-4 text-sky-600" />
-                  <span>Enchentes / Alagamentos</span>
-                </span>
-                <span
-                  className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${getRiskBadgeStyle(
-                    dossier.floodRisk?.level
-                  )}`}
-                >
-                  {dossier.floodRisk?.level || 'MODERADO'}
-                </span>
-              </div>
-              <p className="text-slate-700 leading-relaxed">{dossier.floodRisk?.summary}</p>
-              {dossier.floodRisk?.recentIncidents && dossier.floodRisk.recentIncidents.length > 0 && (
-                <ul className="text-[11px] text-slate-600 space-y-0.5 border-t border-slate-100 pt-1.5">
-                  {dossier.floodRisk.recentIncidents.map((item, idx) => (
-                    <li key={idx}>• {item}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-black text-amber-900 flex items-center gap-1.5">
-                  <Zap className="w-4 h-4 text-amber-600" />
-                  <span>Falta de Energia</span>
-                </span>
-                <span
-                  className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${getRiskBadgeStyle(
-                    dossier.powerOutageRisk?.level
-                  )}`}
-                >
-                  {dossier.powerOutageRisk?.level || 'MODERADO'}
-                </span>
-              </div>
-              {dossier.powerOutageRisk?.utilityCompany && (
-                <div className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md inline-block">
-                  Concessionária: {dossier.powerOutageRisk.utilityCompany}
+          {/* 3 Riscos Públicos: Enchentes, Falta de Energia e Segurança (somente com pesquisa IA ativa) */}
+          {isAiLive && (dossier.floodRisk || dossier.powerOutageRisk || dossier.safetyIndex) && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {dossier.floodRisk && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-sky-900 flex items-center gap-1.5">
+                      <Droplets className="w-4 h-4 text-sky-600" />
+                      <span>Enchentes / Alagamentos</span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${getRiskBadgeStyle(
+                        dossier.floodRisk?.level
+                      )}`}
+                    >
+                      {formatRiskLabel(dossier.floodRisk?.level)}
+                    </span>
+                  </div>
+                  <p className="text-slate-700 leading-relaxed">{dossier.floodRisk?.summary}</p>
+                  {dossier.floodRisk?.recentIncidents && dossier.floodRisk.recentIncidents.length > 0 && (
+                    <ul className="text-[11px] text-slate-600 space-y-0.5 border-t border-slate-100 pt-1.5">
+                      {dossier.floodRisk.recentIncidents.map((item, idx) => (
+                        <li key={idx}>• {item}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
-              <p className="text-slate-700 leading-relaxed">{dossier.powerOutageRisk?.summary}</p>
-              {dossier.powerOutageRisk?.recentIncidents && dossier.powerOutageRisk.recentIncidents.length > 0 && (
-                <ul className="text-[11px] text-slate-600 space-y-0.5 border-t border-slate-100 pt-1.5">
-                  {dossier.powerOutageRisk.recentIncidents.map((item, idx) => (
-                    <li key={idx}>• {item}</li>
-                  ))}
-                </ul>
+
+              {dossier.powerOutageRisk && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-amber-900 flex items-center gap-1.5">
+                      <Zap className="w-4 h-4 text-amber-600" />
+                      <span>Falta de Energia</span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${getRiskBadgeStyle(
+                        dossier.powerOutageRisk?.level
+                      )}`}
+                    >
+                      {formatRiskLabel(dossier.powerOutageRisk?.level)}
+                    </span>
+                  </div>
+                  {dossier.powerOutageRisk?.utilityCompany && (
+                    <div className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md inline-block">
+                      Concessionária: {dossier.powerOutageRisk.utilityCompany}
+                    </div>
+                  )}
+                  <p className="text-slate-700 leading-relaxed">{dossier.powerOutageRisk?.summary}</p>
+                  {dossier.powerOutageRisk?.recentIncidents &&
+                    dossier.powerOutageRisk.recentIncidents.length > 0 && (
+                      <ul className="text-[11px] text-slate-600 space-y-0.5 border-t border-slate-100 pt-1.5">
+                        {dossier.powerOutageRisk.recentIncidents.map((item, idx) => (
+                          <li key={idx}>• {item}</li>
+                        ))}
+                      </ul>
+                    )}
+                </div>
+              )}
+
+              {dossier.safetyIndex && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-emerald-900 flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      <span>Índice de Segurança</span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${getRiskBadgeStyle(
+                        dossier.safetyIndex?.level
+                      )}`}
+                    >
+                      {formatRiskLabel(dossier.safetyIndex?.level)}
+                      {typeof dossier.safetyIndex?.score0to10 === 'number'
+                        ? ` · ${dossier.safetyIndex.score0to10.toFixed(1)}/10`
+                        : ''}
+                    </span>
+                  </div>
+                  <p className="text-slate-700 leading-relaxed">{dossier.safetyIndex?.summary}</p>
+                  {dossier.safetyIndex?.riskFactors && dossier.safetyIndex.riskFactors.length > 0 && (
+                    <ul className="text-[11px] text-slate-600 space-y-0.5 border-t border-slate-100 pt-1.5">
+                      {dossier.safetyIndex.riskFactors.map((item, idx) => (
+                        <li key={idx}>• {item}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
             </div>
+          )}
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-black text-emerald-900 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  <span>Índice de Segurança</span>
-                </span>
-                <span
-                  className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${getRiskBadgeStyle(
-                    dossier.safetyIndex?.level
-                  )}`}
-                >
-                  {dossier.safetyIndex?.level || 'MEDIA'}
-                  {typeof dossier.safetyIndex?.score0to10 === 'number'
-                    ? ` · ${dossier.safetyIndex.score0to10.toFixed(1)}/10`
-                    : ''}
-                </span>
-              </div>
-              <p className="text-slate-700 leading-relaxed">{dossier.safetyIndex?.summary}</p>
-              {dossier.safetyIndex?.riskFactors && dossier.safetyIndex.riskFactors.length > 0 && (
-                <ul className="text-[11px] text-slate-600 space-y-0.5 border-t border-slate-100 pt-1.5">
-                  {dossier.safetyIndex.riskFactors.map((item, idx) => (
-                    <li key={idx}>• {item}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-
-          {/* Infraestrutura Urbana */}
-          {dossier.urbanInfrastructure && (
+          {/* Infraestrutura Urbana (quando pesquisada pela IA) */}
+          {isAiLive && dossier.urbanInfrastructure && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-black text-slate-900 text-xs uppercase">
@@ -518,78 +688,22 @@ export const LocationIntelligencePanel: React.FC<{
             </div>
           )}
 
-          {/* Alertas Pré-Compra + Botões de Auditoria Pública + Fontes Web */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {dossier.prePurchaseAlerts && dossier.prePurchaseAlerts.length > 0 && (
-              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-1.5">
-                <span className="font-black text-amber-950 text-[11px] uppercase flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4 text-amber-600" />
-                  <span>Checklist Prático Pré-Compra no Local</span>
-                </span>
-                <ul className="text-amber-950 space-y-1">
-                  {dossier.prePurchaseAlerts.map((a, idx) => (
-                    <li key={idx}>• {a}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
+          {/* Checklist Pré-Compra */}
+          {dossier.prePurchaseAlerts && dossier.prePurchaseAlerts.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-1.5">
+              <span className="font-black text-amber-950 text-[11px] uppercase flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600" />
+                <span>Checklist Prático Pré-Compra no Local</span>
+              </span>
+              <ul className="text-amber-950 space-y-1">
+                {dossier.prePurchaseAlerts.map((a, idx) => (
+                  <li key={idx}>• {a}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-            {dossier.quickAuditLinks && (
-              <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
-                <span className="font-black text-slate-800 text-[11px] uppercase block">
-                  Conferir Notícias &amp; Dados Públicos Diretos:
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  <a
-                    href={dossier.quickAuditLinks.floodNewsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[11px] inline-flex items-center gap-1"
-                  >
-                    <span>Notícias Enchentes</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a
-                    href={dossier.quickAuditLinks.powerOutageNewsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-[11px] inline-flex items-center gap-1"
-                  >
-                    <span>Falta de Energia</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a
-                    href={dossier.quickAuditLinks.safetyNewsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] inline-flex items-center gap-1"
-                  >
-                    <span>Segurança Local</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a
-                    href={dossier.quickAuditLinks.reviewsSearchUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-[11px] inline-flex items-center gap-1"
-                  >
-                    <span>Avaliações Moradores</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a
-                    href={dossier.quickAuditLinks.infrastructureMapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-[11px] inline-flex items-center gap-1"
-                  >
-                    <span>Comércio &amp; Entorno no Maps</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
-              </div>
-            )}
-          </div>
-
+          {/* Fontes Web Consultadas ao Vivo pelo Gemini */}
           {dossier.webSources && dossier.webSources.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
               <span className="font-black text-slate-900 flex items-center gap-1.5">

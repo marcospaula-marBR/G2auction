@@ -1,16 +1,21 @@
 /**
- * Endpoint Serverless: Raio-X Público de Localização, Liquidez & Riscos Urbanos via Gemini + Google Search
+ * Endpoint Serverless: Raio-X Público de Localização, Liquidez & Riscos Urbanos
  * POST /api/location-intelligence
  *
- * Pesquisa ao vivo informações públicas sobre cidade, bairro, rua e condomínio:
- *  - Liquidez e prazo médio de venda / locação
- *  - Avaliações e reputação de moradores sobre o condomínio/bairro
- *  - Notícias e histórico de enchentes / alagamentos
- *  - Notícias e histórico de falta de energia / apagões (e concessionária local)
- *  - Índice de segurança pública e ocorrências recentes
- *  - Infraestrutura urbana (comércio, transporte público, escolas, hospitais, lazer/ruído)
+ * Combina:
+ *  1) Dados Públicos Oficiais do IBGE (População Censo 2022, Densidade, PIB Municipal, PIB per capita, Microrregião)
+ *  2) Base interna G2Auction (liquidez de oferta na cidade/bairro)
+ *  3) Google Gemini + Google Search ao vivo para riscos locais, avaliações, infraestrutura e prazos
+ *  4) Links diretos apenas para fontes oficiais e mapas locais (IBGE Cidades@, SSP/SP quando UF=SP, Google Maps)
  */
 import { createClient } from '@supabase/supabase-js';
+import {
+  resolveGeminiApiKey,
+  getGeminiModelsToTry,
+  extractGeminiResponseText,
+  extractJsonFromGeminiText,
+  formatGeminiError,
+} from './_geminiHelper.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IBGE_UF_CACHE = new Map();
@@ -59,6 +64,12 @@ function stripAccents(str) {
     .trim();
 }
 
+function slugifyIbgeCity(name) {
+  return stripAccents(name)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 function sanitizeNeighborhood(raw) {
   let clean = String(raw || '').trim();
   if (!clean || clean.toLowerCase() === 'n/i') return '';
@@ -96,32 +107,13 @@ function extractCondominiumHint(address, title, description) {
   return null;
 }
 
-function extractJsonFromGeminiText(rawText) {
-  if (!rawText) return null;
-  const fenced = rawText.match(/```json\s*([\s\S]*?)```/i) || rawText.match(/```\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : rawText.trim();
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    const firstBrace = candidate.indexOf('{');
-    const lastBrace = candidate.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      try {
-        return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
-
 function normalizePropertyInput(rawProp) {
   const isAdapted = typeof rawProp?.address === 'object' && rawProp?.address !== null;
-  const uf = String(isAdapted ? rawProp.address.state : rawProp?.state || 'SP')
-    .trim()
-    .toUpperCase()
-    .slice(0, 2) || 'SP';
+  const uf =
+    String(isAdapted ? rawProp.address.state : rawProp?.state || 'SP')
+      .trim()
+      .toUpperCase()
+      .slice(0, 2) || 'SP';
   const city = String(isAdapted ? rawProp.address.city : rawProp?.city || 'São Paulo').trim();
   const rawNeighborhood = String(
     isAdapted ? rawProp.address.neighborhood : rawProp?.neighborhood || ''
@@ -162,11 +154,37 @@ function normalizePropertyInput(rawProp) {
   };
 }
 
+function parseIbgeFirstSerieEntry(jsonPayload) {
+  const serie = jsonPayload?.[0]?.resultados?.[0]?.series?.[0]?.serie;
+  if (!serie || typeof serie !== 'object') return { value: null, year: null };
+  const entries = Object.entries(serie);
+  if (entries.length === 0) return { value: null, year: null };
+  const [year, rawVal] = entries[0];
+  const val = Number(rawVal);
+  return {
+    value: Number.isFinite(val) && val > 0 ? val : null,
+    year: year ? String(year) : null,
+  };
+}
+
 async function fetchIbgeCityInfo(city, uf) {
   const normCity = stripAccents(city);
   const key = `${uf}:${normCity}`;
   if (IBGE_CITY_CACHE.has(key)) return IBGE_CITY_CACHE.get(key);
-  const fallback = { city, uf, population: null, microrregiao: null, ibgeCode: null };
+  const fallback = {
+    city,
+    uf,
+    population: null,
+    densityHabKm2: null,
+    gdpThousandsBrl: null,
+    gdpPerCapitaBrl: null,
+    gdpYear: null,
+    microrregiao: null,
+    ibgeCode: null,
+    panoramaUrl: normCity
+      ? `https://cidades.ibge.gov.br/brasil/${uf.toLowerCase()}/${slugifyIbgeCity(city)}/panorama`
+      : null,
+  };
   if (!normCity) return fallback;
 
   try {
@@ -185,34 +203,59 @@ async function fetchIbgeCityInfo(city, uf) {
     if (!Array.isArray(list)) return fallback;
     const matched =
       list.find((m) => stripAccents(m.nome) === normCity) ||
-      list.find((m) => stripAccents(m.nome).includes(normCity) || normCity.includes(stripAccents(m.nome)));
+      list.find(
+        (m) => stripAccents(m.nome).includes(normCity) || normCity.includes(stripAccents(m.nome))
+      );
     if (!matched) return fallback;
 
-    let population = null;
-    try {
-      const popResp = await fetchWithTimeout(
+    const [popRes, densRes, gdpRes] = await Promise.allSettled([
+      fetchWithTimeout(
         `https://servicodados.ibge.gov.br/api/v3/agregados/4714/periodos/-1/variaveis/93?localidades=N6[${matched.id}]`,
         { headers: { Accept: 'application/json' } },
         4000
-      );
-      if (popResp.ok) {
-        const popJson = await popResp.json();
-        const serie = popJson?.[0]?.resultados?.[0]?.series?.[0]?.serie;
-        if (serie && typeof serie === 'object') {
-          const v = Number(Object.values(serie)[0]);
-          if (Number.isFinite(v) && v > 0) population = v;
-        }
-      }
-    } catch {
-      // opcional
-    }
+      ).then((r) => (r.ok ? r.json() : null)),
+      fetchWithTimeout(
+        `https://servicodados.ibge.gov.br/api/v3/agregados/4714/periodos/-1/variaveis/614?localidades=N6[${matched.id}]`,
+        { headers: { Accept: 'application/json' } },
+        4000
+      ).then((r) => (r.ok ? r.json() : null)),
+      fetchWithTimeout(
+        `https://servicodados.ibge.gov.br/api/v3/agregados/5938/periodos/-1/variaveis/37?localidades=N6[${matched.id}]`,
+        { headers: { Accept: 'application/json' } },
+        4000
+      ).then((r) => (r.ok ? r.json() : null)),
+    ]);
+
+    const population =
+      popRes.status === 'fulfilled' && popRes.value
+        ? parseIbgeFirstSerieEntry(popRes.value).value
+        : null;
+    const densityHabKm2 =
+      densRes.status === 'fulfilled' && densRes.value
+        ? parseIbgeFirstSerieEntry(densRes.value).value
+        : null;
+    const gdpEntry =
+      gdpRes.status === 'fulfilled' && gdpRes.value
+        ? parseIbgeFirstSerieEntry(gdpRes.value)
+        : { value: null, year: null };
+
+    const gdpThousandsBrl = gdpEntry.value;
+    const gdpPerCapitaBrl =
+      gdpThousandsBrl && population ? Math.round((gdpThousandsBrl * 1000) / population) : null;
 
     const res = {
       city: matched.nome,
       uf,
       population,
+      densityHabKm2,
+      gdpThousandsBrl,
+      gdpPerCapitaBrl,
+      gdpYear: gdpEntry.year,
       microrregiao: matched.microrregiao?.nome || null,
       ibgeCode: String(matched.id),
+      panoramaUrl: `https://cidades.ibge.gov.br/brasil/${uf.toLowerCase()}/${slugifyIbgeCity(
+        matched.nome
+      )}/panorama`,
     };
     IBGE_CITY_CACHE.set(key, res);
     return res;
@@ -243,125 +286,128 @@ async function fetchInternalNeighborhoodStats(supabase, info) {
   }
 }
 
-function buildQuickAuditLinks(info) {
-  const place = [info.neighborhood, info.city, info.uf].filter(Boolean).join(' ');
-  const condoPlace = [info.condominium, info.neighborhood, info.city, info.uf].filter(Boolean).join(' ');
-  const gSearch = (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
-  const gNews = (q) => `https://news.google.com/search?q=${encodeURIComponent(q)}&hl=pt-BR&gl=BR&ceid=BR%3Apt-419`;
+export function buildOfficialLinks(info, ibge) {
+  const mapsQuery = [info.address, info.neighborhood, info.city, info.uf]
+    .filter(Boolean)
+    .join(', ');
 
   return {
-    floodNewsUrl: gNews(`enchente OR alagamento ${place}`),
-    powerOutageNewsUrl: gNews(`"falta de energia" OR "falta de luz" OR apagão ${place}`),
-    safetyNewsUrl: gNews(`segurança OR criminalidade OR roubo ${place}`),
-    reviewsSearchUrl: gSearch(`${condoPlace} avaliações moradores opiniões reclamações`),
-    infrastructureMapsUrl: `https://www.google.com/maps/search/${encodeURIComponent(
-      `mercado escola metrô farmácia perto de ${info.address || place}`
-    )}`,
+    ibgePanoramaUrl:
+      ibge?.panoramaUrl ||
+      `https://cidades.ibge.gov.br/brasil/${String(info.uf || 'SP').toLowerCase()}/${slugifyIbgeCity(
+        info.city
+      )}/panorama`,
+    sspSpUrl: info.uf === 'SP' ? 'https://www.ssp.sp.gov.br/estatistica/dados-mensais' : null,
+    mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}`,
   };
 }
 
-export function buildDeterministicLocationFallback({ info, ibge, internalStats, quickAuditLinks }) {
+export function buildDeterministicLocationFallback({
+  info,
+  ibge,
+  internalStats,
+  officialLinks,
+  aiDiagnostic,
+}) {
   const placeLabel = [info.condominium, info.neighborhood, `${info.city}/${info.uf}`]
     .filter(Boolean)
     .join(' — ');
   const hasHighInventory = internalStats.cityActiveCount >= 20;
 
+  const ibgeSummary = [
+    ibge?.population ? `${ibge.population.toLocaleString('pt-BR')} habitantes (Censo IBGE)` : null,
+    ibge?.gdpPerCapitaBrl
+      ? `PIB per capita est. R$ ${ibge.gdpPerCapitaBrl.toLocaleString('pt-BR')}`
+      : null,
+    ibge?.microrregiao ? `microrregião de ${ibge.microrregiao}` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const aiStatusIntro =
+    aiDiagnostic?.status === 'KEY_MISSING'
+      ? 'A pesquisa web com IA não foi executada porque nenhuma chave de API do Gemini foi detectada nas variáveis do servidor (ex: Production na Vercel).'
+      : `A pesquisa web com IA falhou nesta tentativa (${aiDiagnostic?.detail || 'erro na API Gemini'}).`;
+
   return {
     generatedAt: new Date().toISOString(),
     aiMode: 'DETERMINISTIC_FALLBACK',
-    modelUsed: 'deterministic-local-v1',
+    modelUsed: 'dados-oficiais-locais',
     usedWebGrounding: false,
+    hasAiRiskAudit: false,
+    aiDiagnostic,
     locationLabel: placeLabel,
     ibge,
     internalStats,
-    quickAuditLinks,
+    officialLinks,
     webSources: [],
     webQueries: [],
-    overallLocationScore: 65,
+    overallLocationScore: hasHighInventory ? 70 : 62,
     overallVerdict: 'ATENCAO',
-    executiveSummary: `Pesquisa web ao vivo indisponível (chave GEMINI_API_KEY ausente no servidor). Base IBGE para ${info.city}/${info.uf}${
-      ibge?.population ? ` indica ${ibge.population.toLocaleString('pt-BR')} habitantes` : ''
-    } e ${internalStats.cityActiveCount} ofertas ativas na base G2Auction. Use os links diretos de auditoria abaixo para checar notícias locais.`,
+    executiveSummary: `${aiStatusIntro} Abaixo estão apenas os dados públicos oficiais verificados para ${info.city}/${info.uf}${
+      ibgeSummary ? ` (${ibgeSummary})` : ''
+    } e a liquidez medida na base G2Auction (${internalStats.cityActiveCount} ofertas ativas na cidade, ${internalStats.neighborhoodActiveCount} no bairro).`,
     liquidity: {
       rating: hasHighInventory ? 'ALTA' : internalStats.cityActiveCount >= 5 ? 'MEDIA' : 'BAIXA',
       avgSaleDaysMin: hasHighInventory ? 90 : 120,
       avgSaleDaysMax: hasHighInventory ? 180 : 240,
       avgSaleTimeLabel: hasHighInventory ? '3 a 6 meses (estimativa base)' : '4 a 8 meses (estimativa base)',
       avgRentDaysLabel: '30 a 60 dias',
-      demandProfile: 'Configurar GEMINI_API_KEY para obter leitura web detalhada de demanda e liquidez do condomínio.',
+      demandProfile:
+        'Estimativa calculada sobre inventário ativo e porte populacional IBGE. Reexecute a pesquisa IA quando a integração estiver ativa para leitura qualitativa do condomínio/rua.',
       condoAndNeighborhoodLiquidity: `Base G2Auction possui ${internalStats.neighborhoodActiveCount} anúncio(s) ativo(s) no bairro e ${internalStats.cityActiveCount} na cidade.`,
     },
-    localReputation: {
-      sentiment: 'SEM_DADOS',
-      summary: 'Avaliações de moradores e reputação requerem pesquisa web ao vivo via Gemini Search Grounding.',
-      highlights: ['Consulte avaliações do condomínio/rua pelo botão de conferência abaixo'],
-      complaints: ['Não auditado automaticamente sem chave Gemini'],
-    },
-    floodRisk: {
-      level: 'MODERADO',
-      hasRecentNews: false,
-      summary: 'Histórico de alagamentos e enchentes não consultado ao vivo (sem chave Gemini); verifique no Google Notícias pelo atalho abaixo.',
-      recentIncidents: ['Clique em "Notícias de Enchentes" para checar Defesa Civil e registros locais'],
-    },
-    powerOutageRisk: {
-      level: 'MODERADO',
-      utilityCompany: 'Concessionária regional a confirmar',
-      hasRecentNews: false,
-      summary: 'Histórico de falta de energia não consultado ao vivo (sem chave Gemini).',
-      recentIncidents: ['Clique em "Falta de Energia" para checar ocorrências na região'],
-    },
-    safetyIndex: {
-      level: 'MEDIA',
-      score0to10: null,
-      summary: 'Índice de segurança pública depende da pesquisa web ao vivo (SSP/notícias) ou consulta local no bairro.',
-      riskFactors: ['Validar iluminação, movimentação noturna e ocorrências próximas'],
-    },
-    urbanInfrastructure: {
-      walkabilityScore0to10: null,
-      commerceAndServices: 'Use "Comércio & Entorno no Maps" para verificar mercados, farmácias e bancos ao redor.',
-      publicTransport: 'Conferir linhas de ônibus, estações de metrô/trem e vias arteriais próximas no Google Maps.',
-      schoolsAndEducation: 'Conferir escolas e creches no entorno pelo botão do Google Maps.',
-      healthAndHospitals: 'Conferir hospitais, UPAs e UBS no entorno pelo botão do Google Maps.',
-      leisureAndNoise: 'Validar proximidade a avenidas movimentadas, bares ou áreas verdes.',
-    },
+    localReputation: null,
+    floodRisk: null,
+    powerOutageRisk: null,
+    safetyIndex: null,
+    urbanInfrastructure: null,
     prePurchaseAlerts: [
-      'Confirmar histórico de enchentes na rua com moradores/portaria antes do lance',
-      'Verificar taxa condominial, fundo de reserva e reputação da administração',
-      'Checar tempo médio de venda de unidades similares no ZAP/VivaReal do bairro',
+      'Confirmar histórico de alagamentos e drenagem na rua com moradores e portaria antes do lance',
+      'Verificar valor do condomínio, fundo de reserva e eventual existência de cotas extras',
+      'Consultar estatísticas oficiais municipais (IBGE / SSP estadual) e comparar unidades equivalentes nos portais',
     ],
   };
 }
 
 async function callGeminiLocationIntelligence({ apiKey, info, ibge, internalStats }) {
-  const modelsToTry = [
-    process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-    'gemini-2.0-flash',
-  ];
+  const modelsToTry = getGeminiModelsToTry();
+  let lastErrorDetail = null;
 
   const prompt = `Você é um analista sênior de inteligência urbana e mercado imobiliário no Brasil (G2 Auction AI).
-Faça uma PESQUISA WEB AO VIVO (Google Search Grounding) completa e imparcial sobre a localização do imóvel abaixo antes da compra em leilão.
+Faça uma PESQUISA WEB AO VIVO (Google Search) completa, factual e imparcial sobre a localização do imóvel abaixo antes da compra em leilão.
 
 IMÓVEL E LOCALIZAÇÃO ALVO:
-- Cidade/UF: ${info.city}/${info.uf} ${ibge?.population ? `(População IBGE: ${ibge.population.toLocaleString('pt-BR')} hab., Microrregião: ${ibge.microrregiao || 'N/I'})` : ''}
+- Cidade/UF: ${info.city}/${info.uf} ${
+    ibge?.population
+      ? `(População IBGE: ${ibge.population.toLocaleString('pt-BR')} hab., Microrregião: ${
+          ibge.microrregiao || 'N/I'
+        }${ibge.gdpPerCapitaBrl ? `, PIB per capita: R$ ${ibge.gdpPerCapitaBrl.toLocaleString('pt-BR')}` : ''})`
+      : ''
+  }
 - Bairro: ${info.neighborhood || info.rawNeighborhood || 'Não informado'}
 - Endereço / Rua: ${info.address || 'Não informado'}
 - Condomínio / Edifício: ${info.condominium || 'Não informado'}
 - Tipo de Imóvel: ${info.propertyType}
 - Contexto G2Auction: ${internalStats.cityActiveCount} imóveis em leilão na cidade (${internalStats.neighborhoodActiveCount} no bairro)
 
-PESQUISE NA WEB E AVALIE TODOS OS PONTOS ABAIXO:
-1. LIQUIDEZ E PRAZO MÉDIO DE VENDA: Liquidez real da cidade, bairro e (se aplicável) do condomínio; estimativa realista de prazo médio de venda (em dias/meses) e de locação; perfil de comprador/inquilino.
-2. AVALIAÇÕES E REPUTAÇÃO DO LOCAL/CONDOMÍNIO: Opiniões públicas de moradores, Fóruns/Google Maps/portais, pontos fortes e principais reclamações (ex: barulho, condomínio caro, manutenção, trânsito).
-3. HISTÓRICO E NOTÍCIAS DE ENCHENTES / ALAGAMENTOS: Verifique se há histórico recorrente ou notícias recentes de enchentes, pontos de alagamento, transbordamento de córregos/rios na cidade, bairro ou rua próxima.
-4. HISTÓRICO E NOTÍCIAS DE FALTA DE ENERGIA / APAGÕES: Identifique a concessionária de energia local (ex: Enel, CPFL, Light, Cemig, Neoenergia, Copel, Celesc, etc.) e verifique se há histórico/notícias recentes de quedas frequentes de energia na cidade ou bairro.
-5. ÍNDICE DE SEGURANÇA PÚBLICA: Dados públicos disponíveis (SSP, anuários, índices municipais, reportagens recentes sobre segurança/criminalidade no bairro/cidade) e nota realista de 0 a 10 (onde 10 = muito seguro).
-6. INFRAESTRUTURA URBANA E SERVIÇOS PÚBLICOS/PRIVADOS: Comércio (mercados, farmácias, shoppings), transporte público (metrô, trem, corredores de ônibus, acessos rodoviários), escolas/universidades, hospitais/UBS/UPAs, parques/lazer e nível de ruído urbano.
+REGRAS DE PRECISÃO E FONTES:
+- Priorize fontes públicas e oficiais (IBGE, Defesa Civil, CEMADEN, SSP estadual, concessionária local de energia, prefeitura) e informações específicas da cidade/bairro/condomínio.
+- NÃO invente ocorrências nem atribua risco alto/moderado se não houver evidência; se não encontrar registros confiáveis sobre enchente, energia ou segurança para esse endereço/bairro, use level: "SEM_REGISTRO" e explique objetivamente.
+
+PESQUISE NA WEB E AVALIE:
+1. LIQUIDEZ E PRAZO MÉDIO DE VENDA: Liquidez real da cidade, bairro e (se aplicável) do condomínio; estimativa realista de prazo médio de venda e locação; perfil de demanda.
+2. AVALIAÇÕES E REPUTAÇÃO DO LOCAL/CONDOMÍNIO: Opiniões públicas de moradores, Google Maps/fóruns/portais, pontos positivos e queixas reais (barulho, taxa de condomínio, manutenção, etc.).
+3. ENCHENTES / ALAGAMENTOS: Histórico ou registros da Defesa Civil/CEMADEN/reportagens locais para a cidade, bairro ou rua próxima.
+4. FALTA DE ENERGIA / CONCESSIONÁRIA: Concessionária oficial que atende o município (ex: CPFL, Elektro/Neoenergia, Enel, Light, Cemig, Copel, Celesc) e histórico/ocorrências na região.
+5. ÍNDICE DE SEGURANÇA PÚBLICA: Panorama baseado em dados da SSP estadual, anuários ou ocorrências públicas da cidade/bairro e nota de 0 a 10 (ou null se não houver dado local seguro).
+6. INFRAESTRUTURA URBANA: Comércio (mercados, farmácias, shoppings), transporte público, escolas, hospitais/UPAs e lazer/ruído.
 
 RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE esta estrutura:
 {
   "overallLocationScore": 76,
   "overallVerdict": "EXCELENTE | BOM | ATENCAO | ALTO_RISCO",
-  "executiveSummary": "Síntese objetiva em 2-3 frases integrando liquidez, riscos e infraestrutura",
+  "executiveSummary": "Síntese objetiva em 2-3 frases integrando liquidez, riscos reais encontrados e infraestrutura",
   "liquidity": {
     "rating": "ALTA | MEDIA | BAIXA",
     "avgSaleDaysMin": 90,
@@ -374,35 +420,35 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
   "localReputation": {
     "sentiment": "POSITIVA | MISTA | NEGATIVA | SEM_DADOS",
     "summary": "Percepção geral de moradores e mercado sobre o bairro/condomínio",
-    "highlights": ["elogio ou vantagem 1", "vantagem 2"],
-    "complaints": ["reclamação ou ponto fraco 1", "ponto fraco 2"]
+    "highlights": ["vantagem 1", "vantagem 2"],
+    "complaints": ["ponto de atenção 1"]
   },
   "floodRisk": {
-    "level": "BAIXO | MODERADO | ALTO | CRITICO",
+    "level": "BAIXO | MODERADO | ALTO | CRITICO | SEM_REGISTRO",
     "hasRecentNews": false,
-    "summary": "Análise sobre risco e histórico de enchentes/alagamentos na região",
-    "recentIncidents": ["registro ou notícia encontrada, ou indicação clara caso não haja histórico crítico"]
+    "summary": "Análise factual sobre risco e histórico de enchentes/alagamentos na região",
+    "recentIncidents": ["registro ou indicação clara de ausência de histórico crítico"]
   },
   "powerOutageRisk": {
-    "level": "BAIXO | MODERADO | ALTO",
-    "utilityCompany": "Nome da concessionária local",
+    "level": "BAIXO | MODERADO | ALTO | SEM_REGISTRO",
+    "utilityCompany": "Nome da concessionária local oficial",
     "hasRecentNews": false,
     "summary": "Análise de estabilidade elétrica e histórico de quedas de energia",
-    "recentIncidents": ["notícia ou relato encontrado"]
+    "recentIncidents": ["registro encontrado ou informação sobre regularidade"]
   },
   "safetyIndex": {
-    "level": "ALTA | MEDIA | BAIXA",
+    "level": "ALTA | MEDIA | BAIXA | SEM_REGISTRO",
     "score0to10": 7.0,
-    "summary": "Panorama de segurança pública do bairro/cidade baseado em dados/notícias públicas",
+    "summary": "Panorama de segurança pública do bairro/cidade baseado em dados/fontes públicas",
     "riskFactors": ["fator de atenção 1"]
   },
   "urbanInfrastructure": {
     "walkabilityScore0to10": 7.8,
     "commerceAndServices": "Descrição objetiva do comércio e serviços locais",
-    "publicTransport": "Descrição de linhas de transporte, metrô/trem e acessos viários",
+    "publicTransport": "Descrição de linhas de transporte, metrô/trem/VLT e acessos viários",
     "schoolsAndEducation": "Escolas, creches e faculdades na região",
     "healthAndHospitals": "Hospitais, UPAs e clínicas disponíveis",
-    "leisureAndNoise": "Parques, lazer e perfil de barulho"
+    "leisureAndNoise": "Parques, praia/lazer e perfil de barulho"
   },
   "prePurchaseAlerts": ["alerta prático 1 antes do lance", "alerta 2", "alerta 3"]
 }`;
@@ -415,6 +461,7 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
           generationConfig: {
             temperature: 0.2,
             maxOutputTokens: 6144,
+            ...(!useSearch ? { responseMimeType: 'application/json' } : {}),
           },
           ...(useSearch ? { tools: [{ google_search: {} }] } : {}),
         };
@@ -428,18 +475,25 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
           },
-          45000
+          useSearch ? 22000 : 15000
         );
 
-        if (!resp.ok) continue;
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => '');
+          lastErrorDetail = formatGeminiError(resp.status, errText, model);
+          if (resp.status === 401 || resp.status === 403) {
+            return { ok: false, errorDetail: lastErrorDetail };
+          }
+          continue;
+        }
 
         const data = await resp.json();
         const candidate = data?.candidates?.[0];
-        const parts = candidate?.content?.parts || [];
-        const rawText = parts.map((p) => p?.text || '').join('\n').trim();
+        const rawText = extractGeminiResponseText(data);
         const parsed = extractJsonFromGeminiText(rawText);
 
         if (!parsed || typeof parsed !== 'object' || !parsed.liquidity) {
+          lastErrorDetail = formatGeminiError('PARSE_ERROR', rawText, model);
           continue;
         }
 
@@ -457,18 +511,26 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
         }
 
         return {
+          ok: true,
           parsed,
           modelUsed: model,
           usedWebGrounding: useSearch && (webSources.length > 0 || webQueries.length > 0),
           webSources: webSources.slice(0, 14),
           webQueries,
         };
-      } catch {
-        // tenta próxima combinação
+      } catch (err) {
+        const isAbort = err?.name === 'AbortError' || /abort|timeout/i.test(String(err?.message || ''));
+        lastErrorDetail = isAbort
+          ? formatGeminiError('TIMEOUT', '', model)
+          : formatGeminiError('NETWORK', err?.message || 'Erro de conexão', model);
       }
     }
   }
-  return null;
+
+  return {
+    ok: false,
+    errorDetail: lastErrorDetail || 'Não foi possível obter resposta estruturada do Gemini.',
+  };
 }
 
 export default async function handler(req, res) {
@@ -493,7 +555,7 @@ export default async function handler(req, res) {
     const info = normalizePropertyInput(rawProp);
     const supabase = getSupabaseClient();
 
-    // Verifica cache salvo em raw_detail_data.locationAiDossier quando aplicável
+    // Verifica cache salvo em raw_detail_data.locationAiDossier quando aplicável (somente GEMINI_LIVE)
     let existingRow = null;
     if (supabase && (UUID_REGEX.test(info.id) || info.sourcePropertyId)) {
       try {
@@ -507,11 +569,23 @@ export default async function handler(req, res) {
         if (data?.id) {
           existingRow = data;
           const cached = data.raw_detail_data?.locationAiDossier;
-          if (!forceRefresh && cached && cached.liquidity && cached.floodRisk) {
+          if (
+            !forceRefresh &&
+            cached &&
+            cached.aiMode === 'GEMINI_LIVE' &&
+            cached.liquidity &&
+            cached.floodRisk
+          ) {
+            const sanitizedCached = {
+              ...cached,
+              hasAiRiskAudit: true,
+              officialLinks: cached.officialLinks || buildOfficialLinks(info, cached.ibge),
+            };
+            delete sanitizedCached.quickAuditLinks;
             return res.status(200).json({
               ok: true,
               fromCache: true,
-              dossier: cached,
+              dossier: sanitizedCached,
               elapsedMs: Date.now() - t0,
             });
           }
@@ -534,23 +608,34 @@ export default async function handler(req, res) {
       fetchIbgeCityInfo(info.city, info.uf),
       fetchInternalNeighborhoodStats(supabase, info),
     ]);
-    const quickAuditLinks = buildQuickAuditLinks(info);
+    const officialLinks = buildOfficialLinks(info, ibge);
 
-    const geminiApiKey = (
-      process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_API_KEY ||
-      process.env.VITE_GEMINI_API_KEY ||
-      ''
-    ).trim();
+    const { apiKey: geminiApiKey, envVarName } = resolveGeminiApiKey();
 
     let aiRes = null;
+    let aiDiagnostic = {
+      status: 'KEY_MISSING',
+      envVarName: null,
+      detail: 'Nenhuma variável Gemini (GEMINI_API_KEY / Gemini_API_Key / GOOGLE_API_KEY) encontrada no ambiente do servidor.',
+    };
+
     if (geminiApiKey) {
-      aiRes = await callGeminiLocationIntelligence({
+      const attempt = await callGeminiLocationIntelligence({
         apiKey: geminiApiKey,
         info,
         ibge,
         internalStats,
       });
+      if (attempt.ok) {
+        aiRes = attempt;
+        aiDiagnostic = { status: 'OK', envVarName, detail: null };
+      } else {
+        aiDiagnostic = {
+          status: 'API_ERROR',
+          envVarName,
+          detail: attempt.errorDetail,
+        };
+      }
     }
 
     const placeLabel = [info.condominium, info.neighborhood, `${info.city}/${info.uf}`]
@@ -563,10 +648,12 @@ export default async function handler(req, res) {
           aiMode: 'GEMINI_LIVE',
           modelUsed: aiRes.modelUsed,
           usedWebGrounding: aiRes.usedWebGrounding,
+          hasAiRiskAudit: true,
+          aiDiagnostic,
           locationLabel: placeLabel,
           ibge,
           internalStats,
-          quickAuditLinks,
+          officialLinks,
           webSources: aiRes.webSources,
           webQueries: aiRes.webQueries,
           overallLocationScore: Number(aiRes.parsed.overallLocationScore || 70),
@@ -582,7 +669,13 @@ export default async function handler(req, res) {
             ? aiRes.parsed.prePurchaseAlerts
             : [],
         }
-      : buildDeterministicLocationFallback({ info, ibge, internalStats, quickAuditLinks });
+      : buildDeterministicLocationFallback({
+          info,
+          ibge,
+          internalStats,
+          officialLinks,
+          aiDiagnostic,
+        });
 
     // Salva em cache apenas quando gerou via Gemini ao vivo
     if (aiRes && supabase && existingRow?.id) {

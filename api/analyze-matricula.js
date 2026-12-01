@@ -7,6 +7,13 @@
  * em `public.properties` no Supabase para uso imediato nos cards e filtros.
  */
 import { createClient } from '@supabase/supabase-js';
+import {
+  resolveGeminiApiKey,
+  getGeminiModelsToTry,
+  extractGeminiResponseText,
+  extractJsonFromGeminiText,
+  formatGeminiError,
+} from './_geminiHelper.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_PDF_BYTES = 4.2 * 1024 * 1024;
@@ -89,26 +96,6 @@ export function validateAndDecodePdfBase64(pdfBase64) {
   return { valid: true, base64: cleaned, sizeBytes: buf.length };
 }
 
-function extractJsonFromGeminiText(rawText) {
-  if (!rawText) return null;
-  const fenced = rawText.match(/```json\s*([\s\S]*?)```/i) || rawText.match(/```\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : rawText.trim();
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    const firstBrace = candidate.indexOf('{');
-    const lastBrace = candidate.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      try {
-        return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
-
 function buildOfficialUrls({ source, sourcePropertyId, state, matriculaUrl, sourceUrl }) {
   const srcUpper = String(source || 'CAIXA').trim().toUpperCase();
   const cleanId = String(sourcePropertyId || '').replace(/\D/g, '');
@@ -130,10 +117,8 @@ function buildOfficialUrls({ source, sourcePropertyId, state, matriculaUrl, sour
 }
 
 async function callGeminiAnalyzeMatricula({ apiKey, pdfBase64, fileName }) {
-  const modelsToTry = [
-    process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-    'gemini-2.0-flash',
-  ];
+  const modelsToTry = getGeminiModelsToTry();
+  let lastErrorDetail = null;
 
   const prompt = `Você é um auditor sênior de cartório e engenharia imobiliária no Brasil.
 Leia TODAS as páginas, descrições de unidade, frações ideais, boxes/vagas acessórias ou vinculadas e averbações desta Matrícula de Registro de Imóveis (arquivo: ${fileName || 'matricula.pdf'}).
@@ -190,28 +175,42 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
             generationConfig: {
               temperature: 0.1,
               maxOutputTokens: 4096,
+              responseMimeType: 'application/json',
             },
           }),
         },
-        45000
+        30000
       );
 
-      if (!resp.ok) continue;
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        lastErrorDetail = formatGeminiError(resp.status, errText, model);
+        if (resp.status === 401 || resp.status === 403) {
+          return { ok: false, errorDetail: lastErrorDetail };
+        }
+        continue;
+      }
 
       const data = await resp.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const rawText = parts.map((p) => p?.text || '').join('\n').trim();
+      const rawText = extractGeminiResponseText(data);
       const parsed = extractJsonFromGeminiText(rawText);
 
       if (parsed && typeof parsed === 'object') {
-        return { parsed, modelUsed: model };
+        return { ok: true, parsed, modelUsed: model };
       }
-    } catch {
-      // tenta próximo modelo
+      lastErrorDetail = formatGeminiError('PARSE_ERROR', rawText, model);
+    } catch (err) {
+      const isAbort = err?.name === 'AbortError' || /abort|timeout/i.test(String(err?.message || ''));
+      lastErrorDetail = isAbort
+        ? formatGeminiError('TIMEOUT', '', model)
+        : formatGeminiError('NETWORK', err?.message || 'Erro de conexão', model);
     }
   }
 
-  return null;
+  return {
+    ok: false,
+    errorDetail: lastErrorDetail || 'O Gemini não conseguiu estruturar os dados deste PDF de matrícula.',
+  };
 }
 
 export default async function handler(req, res) {
@@ -348,17 +347,12 @@ export default async function handler(req, res) {
       });
     }
 
-    const geminiApiKey = (
-      process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_API_KEY ||
-      process.env.VITE_GEMINI_API_KEY ||
-      ''
-    ).trim();
+    const { apiKey: geminiApiKey } = resolveGeminiApiKey();
 
     if (!geminiApiKey) {
       return res.status(500).json({
         ok: false,
-        error: 'Chave GEMINI_API_KEY não configurada no servidor Vercel para leitura multimodal do PDF.',
+        error: 'Nenhuma chave de API do Gemini configurada no servidor (ex: GEMINI_API_KEY ou Gemini_API_Key em Production na Vercel).',
         elapsedMs: Date.now() - t0,
       });
     }
@@ -369,10 +363,12 @@ export default async function handler(req, res) {
       fileName,
     });
 
-    if (!aiRes || !aiRes.parsed) {
+    if (!aiRes || !aiRes.ok || !aiRes.parsed) {
       return res.status(502).json({
         ok: false,
-        error: 'O Gemini não conseguiu estruturar os dados deste PDF de matrícula. Verifique se o PDF está legível.',
+        error:
+          aiRes?.errorDetail ||
+          'O Gemini não conseguiu estruturar os dados deste PDF de matrícula. Verifique se o PDF está legível.',
         elapsedMs: Date.now() - t0,
       });
     }

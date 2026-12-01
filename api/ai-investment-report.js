@@ -10,6 +10,13 @@
  *  5) Motor financeiro determinístico em 3 cenários (Conservador / Base / Otimista)
  */
 import { createClient } from '@supabase/supabase-js';
+import {
+  resolveGeminiApiKey,
+  getGeminiModelsToTry,
+  extractGeminiResponseText,
+  extractJsonFromGeminiText,
+  formatGeminiError,
+} from './_geminiHelper.js';
 
 const ITBI_BY_UF = {
   SP: 0.03,
@@ -707,28 +714,8 @@ function extractGarageAndFloorServer(rawProp) {
 }
 
 // =====================================================================
-// 5. INTEGRAÇÃO GOOGLE GEMINI COM GOOGLE SEARCH GROUNDING
+// 5. INTEGRAÇÃO GOOGLE GEMINI COM PESQUISA WEB AO VIVO
 // =====================================================================
-function extractJsonFromGeminiText(rawText) {
-  if (!rawText) return null;
-  const fenced = rawText.match(/```json\s*([\s\S]*?)```/i) || rawText.match(/```\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : rawText.trim();
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    const firstBrace = candidate.indexOf('{');
-    const lastBrace = candidate.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      try {
-        return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-}
-
 async function callGeminiCommittee({
   apiKey,
   propertiesContext,
@@ -740,10 +727,8 @@ async function callGeminiCommittee({
   bcbBenchmark,
   customNotes,
 }) {
-  const modelsToTry = [
-    process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-    'gemini-2.0-flash',
-  ];
+  const modelsToTry = getGeminiModelsToTry();
+  let lastErrorDetail = null;
 
   const prompt = `Você é o Comitê Sênior de Investimentos em Leilões Imobiliários no Brasil (G2 Auction AI).
 Analise os imóveis reais abaixo e produza um relatório comparativo técnico, direto e altamente acionável em Português (BR).
@@ -857,6 +842,7 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
           generationConfig: {
             temperature: 0.25,
             maxOutputTokens: 8192,
+            ...(!useSearch ? { responseMimeType: 'application/json' } : {}),
           },
           ...(useSearch ? { tools: [{ google_search: {} }] } : {}),
         };
@@ -870,20 +856,25 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
           },
-          45000
+          useSearch ? 24000 : 16000
         );
 
         if (!resp.ok) {
+          const errText = await resp.text().catch(() => '');
+          lastErrorDetail = formatGeminiError(resp.status, errText, model);
+          if (resp.status === 401 || resp.status === 403) {
+            return { ok: false, errorDetail: lastErrorDetail };
+          }
           continue;
         }
 
         const data = await resp.json();
         const candidate = data?.candidates?.[0];
-        const parts = candidate?.content?.parts || [];
-        const rawText = parts.map((p) => p?.text || '').join('\n').trim();
+        const rawText = extractGeminiResponseText(data);
         const parsed = extractJsonFromGeminiText(rawText);
 
         if (!parsed || !Array.isArray(parsed.propertyAssessments)) {
+          lastErrorDetail = formatGeminiError('PARSE_ERROR', rawText, model);
           continue;
         }
 
@@ -901,30 +892,42 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
         }
 
         return {
+          ok: true,
           parsed,
           modelUsed: model,
           usedWebGrounding: useSearch && (webSources.length > 0 || webQueries.length > 0),
           webSources: webSources.slice(0, 15),
           webQueries,
         };
-      } catch {
-        // tenta próxima combinação
+      } catch (err) {
+        const isAbort = err?.name === 'AbortError' || /abort|timeout/i.test(String(err?.message || ''));
+        lastErrorDetail = isAbort
+          ? formatGeminiError('TIMEOUT', '', model)
+          : formatGeminiError('NETWORK', err?.message || 'Erro de conexão', model);
       }
     }
   }
 
-  return null;
+  return {
+    ok: false,
+    errorDetail: lastErrorDetail || 'Não foi possível obter resposta estruturada do Gemini.',
+  };
 }
 
 // =====================================================================
-// 6. FALLBACK DETERMINÍSTICO (QUANDO SEM CHAVE GEMINI LOCAL)
+// 6. FALLBACK DETERMINÍSTICO (QUANDO PESQUISA IA NÃO ESTÁ DISPONÍVEL)
 // =====================================================================
 function buildDeterministicFallbackReport({
   enrichedProperties,
   regionsContext,
   strategy,
   bcbBenchmark,
+  aiDiagnostic,
 }) {
+  const aiUnavailableReason =
+    aiDiagnostic?.status === 'KEY_MISSING'
+      ? 'pesquisa web com IA não executada (chave Gemini não detectada no servidor)'
+      : `pesquisa web com IA indisponível nesta tentativa (${aiDiagnostic?.detail || 'erro na API Gemini'})`;
   const scored = enrichedProperties
     .map((ep) => {
       const baseRoi = ep.financial.scenarios.base.roiPct;
@@ -965,7 +968,7 @@ function buildDeterministicFallbackReport({
         avg: Math.round(avgM2),
         max: Math.round(avgM2 * 1.25),
       },
-      marketTrends: 'Análise executada com motor determinístico local (configure GEMINI_API_KEY para pesquisa web ao vivo).',
+      marketTrends: `Análise executada com motor determinístico local (${aiUnavailableReason}).`,
       regionalRisks: [
         'Validar anúncios reais em portais para confirmar ausência de sobreavaliação bancária',
         'Conferir prazo de desocupação e despesas condominiais em aberto no edital',
@@ -1051,15 +1054,15 @@ function buildDeterministicFallbackReport({
       locationIntelligence: {
         liquidityRating: ep.comparables.cityActiveCount >= 20 ? 'ALTA' : ep.comparables.cityActiveCount >= 5 ? 'MEDIA' : 'BAIXA',
         avgSaleTimeLabel: ep.comparables.cityActiveCount >= 20 ? '3 a 6 meses (estimativa base)' : '4 a 8 meses (estimativa base)',
-        reputationSummary: 'Use o Raio-X Local IA no card ou configure GEMINI_API_KEY para buscar avaliações de moradores.',
-        floodRiskLevel: 'MODERADO',
-        floodSummary: 'Histórico de alagamentos não auditado sem chave Gemini.',
-        powerOutageRiskLevel: 'MODERADO',
-        powerOutageSummary: 'Histórico de energia não auditado sem chave Gemini.',
-        safetyLevel: 'MEDIA',
+        reputationSummary: 'Reputação de moradores não consultada nesta tentativa.',
+        floodRiskLevel: 'SEM_REGISTRO',
+        floodSummary: 'Histórico de alagamentos não auditado nesta tentativa.',
+        powerOutageRiskLevel: 'SEM_REGISTRO',
+        powerOutageSummary: 'Histórico de energia não auditado nesta tentativa.',
+        safetyLevel: 'SEM_REGISTRO',
         safetyScore0to10: null,
-        safetySummary: 'Índice de segurança não auditado sem chave Gemini.',
-        urbanInfrastructureSummary: `Base G2Auction conta com ${ep.comparables.neighborhoodActiveCount} oferta(s) no bairro; confira comércio, transporte e escolas no Raio-X Local.`,
+        safetySummary: 'Índice de segurança não auditado nesta tentativa.',
+        urbanInfrastructureSummary: `Base G2Auction conta com ${ep.comparables.neighborhoodActiveCount} oferta(s) no bairro; confira detalhes no Raio-X Local.`,
       },
     };
   });
@@ -1199,16 +1202,17 @@ export default async function handler(req, res) {
       maxSafeBidBrl: ep.financial.maxSafeBid,
     }));
 
-    const geminiApiKey = (
-      process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_API_KEY ||
-      process.env.VITE_GEMINI_API_KEY ||
-      ''
-    ).trim();
+    const { apiKey: geminiApiKey, envVarName } = resolveGeminiApiKey();
 
     let aiResult = null;
+    let aiDiagnostic = {
+      status: 'KEY_MISSING',
+      envVarName: null,
+      detail: 'Nenhuma variável Gemini (GEMINI_API_KEY / Gemini_API_Key / GOOGLE_API_KEY) encontrada no ambiente do servidor.',
+    };
+
     if (geminiApiKey) {
-      aiResult = await callGeminiCommittee({
+      const attempt = await callGeminiCommittee({
         apiKey: geminiApiKey,
         propertiesContext: propertiesContextForAi,
         regionsContext,
@@ -1219,6 +1223,16 @@ export default async function handler(req, res) {
         bcbBenchmark,
         customNotes,
       });
+      if (attempt.ok) {
+        aiResult = attempt;
+        aiDiagnostic = { status: 'OK', envVarName, detail: null };
+      } else {
+        aiDiagnostic = {
+          status: 'API_ERROR',
+          envVarName,
+          detail: attempt.errorDetail,
+        };
+      }
     }
 
     const aiMode = aiResult ? 'GEMINI_LIVE' : 'DETERMINISTIC_FALLBACK';
@@ -1229,6 +1243,7 @@ export default async function handler(req, res) {
           regionsContext,
           strategy,
           bcbBenchmark,
+          aiDiagnostic,
         });
 
     // Mesclar cada imóvel com o parecer da IA e recalcular cenário ajustado ao mercado real
@@ -1381,6 +1396,7 @@ export default async function handler(req, res) {
       generatedAt: new Date().toISOString(),
       elapsedMs: Date.now() - t0,
       aiMode,
+      aiDiagnostic,
       modelUsed: aiResult?.modelUsed || 'deterministic-v1',
       usedWebGrounding: Boolean(aiResult?.usedWebGrounding),
       webSources: aiResult?.webSources || [],
