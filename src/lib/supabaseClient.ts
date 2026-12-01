@@ -6,7 +6,13 @@ import {
   loadPropertiesFromIndexedDB,
 } from '../utils/indexedDbStore';
 import { stripAccents, formatCityDisplayName } from '../utils/textUtils';
-import { getPropertyFilterPrice, formatStandardPropertyId } from '../utils/propertyAuctionHelper';
+import {
+  getPropertyFilterPrice,
+  formatStandardPropertyId,
+  extractPropertyGarageAndFloor,
+  type GarageSizeCategory,
+  type FloorRangeCategory,
+} from '../utils/propertyAuctionHelper';
 
 const supabaseUrl = import.meta.env?.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY || '';
@@ -47,6 +53,14 @@ export const CATALOG_LEAN_COLUMNS = [
   'useful_area',
   'bedrooms',
   'parking_spaces',
+  'floor',
+  'floor_label',
+  'garage_area_m2',
+  'garage_size_category',
+  'garage_type',
+  'garage_details',
+  'matricula_url',
+  'matricula_analyzed_at',
   'accepts_financing',
   'accepts_fgts',
   'occupancy_status',
@@ -253,6 +267,14 @@ export interface PropertyUpsertPayload {
   calculated_discount_percentage?: number | null;
   bedrooms?: number | null;
   parking_spaces?: number | null;
+  floor?: number | null;
+  floor_label?: string | null;
+  garage_area_m2?: number | null;
+  garage_size_category?: string | null;
+  garage_type?: string | null;
+  garage_details?: string | null;
+  matricula_url?: string | null;
+  matricula_analyzed_at?: string | null;
   total_area?: number | null;
   private_area?: number | null;
   useful_area?: number | null;
@@ -617,6 +639,10 @@ export interface PropertyFilterParams {
   areaMax?: number;
   propertyType?: string;
   saleModality?: string;
+  garage?: 'WITH_GARAGE' | 'TWO_PLUS' | 'WITHOUT_GARAGE' | null;
+  garageSize?: GarageSizeCategory | null;
+  floorRange?: FloorRangeCategory | null;
+  floorExact?: number | null;
 
   sortBy?: 'discount_desc' | 'price_asc' | 'appraisal_desc' | 'area_desc' | 'recent_desc' | 'neighborhood_asc' | 'address_asc';
   page?: number;
@@ -698,6 +724,26 @@ export async function queryPropertiesFromSupabase(
 
       if (filters.propertyType && filters.propertyType !== 'Todos') query = query.eq('property_type', filters.propertyType);
       if (filters.saleModality && filters.saleModality !== 'Todas') query = query.eq('sale_modality', filters.saleModality);
+
+      if (filters.garage === 'WITH_GARAGE') query = query.gte('parking_spaces', 1);
+      else if (filters.garage === 'TWO_PLUS') query = query.gte('parking_spaces', 2);
+      else if (filters.garage === 'WITHOUT_GARAGE') query = query.eq('parking_spaces', 0);
+
+      if (filters.garageSize) query = query.eq('garage_size_category', filters.garageSize);
+
+      if (filters.floorExact !== undefined && filters.floorExact !== null && !Number.isNaN(filters.floorExact)) {
+        query = query.eq('floor', filters.floorExact);
+      } else if (filters.floorRange === 'TERREO') {
+        query = query.eq('floor', 0);
+      } else if (filters.floorRange === 'BAIXO') {
+        query = query.gte('floor', 1).lte('floor', 3);
+      } else if (filters.floorRange === 'MEDIO') {
+        query = query.gte('floor', 4).lte('floor', 7);
+      } else if (filters.floorRange === 'ALTO') {
+        query = query.gte('floor', 8).lt('floor', 99);
+      } else if (filters.floorRange === 'COBERTURA') {
+        query = query.gte('floor', 99);
+      }
 
       switch (filters.sortBy) {
         case 'price_asc':
@@ -812,6 +858,22 @@ export async function queryPropertiesFromSupabase(
 
   if (filters.propertyType && filters.propertyType !== 'Todos') filtered = filtered.filter((p) => p.property_type === filters.propertyType);
   if (filters.saleModality && filters.saleModality !== 'Todas') filtered = filtered.filter((p) => p.sale_modality === filters.saleModality);
+
+  if (filters.garage || filters.garageSize || filters.floorRange || (filters.floorExact !== undefined && filters.floorExact !== null)) {
+    filtered = filtered.filter((p) => {
+      const gf = extractPropertyGarageAndFloor(p);
+      if (filters.garage === 'WITH_GARAGE' && !(gf.parkingSpaces !== null && gf.parkingSpaces >= 1)) return false;
+      if (filters.garage === 'TWO_PLUS' && !(gf.parkingSpaces !== null && gf.parkingSpaces >= 2)) return false;
+      if (filters.garage === 'WITHOUT_GARAGE' && gf.parkingSpaces !== 0) return false;
+      if (filters.garageSize && gf.garageSizeCategory !== filters.garageSize) return false;
+      if (filters.floorExact !== undefined && filters.floorExact !== null && !Number.isNaN(filters.floorExact)) {
+        if (gf.floorNumber !== filters.floorExact) return false;
+      } else if (filters.floorRange && gf.floorCategory !== filters.floorRange) {
+        return false;
+      }
+      return true;
+    });
+  }
 
   const areaCol = filters.areaType || 'private_area';
   filtered.sort((a, b) => {

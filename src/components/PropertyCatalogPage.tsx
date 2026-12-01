@@ -25,6 +25,8 @@ import {
   FileText,
   Check,
   Heart,
+  Car,
+  Layers,
 } from 'lucide-react';
 
 import {
@@ -53,6 +55,10 @@ import {
   formatStandardPropertyId,
   extractCleanPropertyAddress,
   extractPropertyLocationTokens,
+  extractPropertyGarageAndFloor,
+  GARAGE_SIZE_LABELS,
+  type GarageSizeCategory,
+  type FloorRangeCategory,
 } from '../utils/propertyAuctionHelper';
 import { EditalAnalysisModal } from './EditalAnalysisModal';
 import { FinanciamentoCaixaModal } from './FinanciamentoCaixaModal';
@@ -69,12 +75,33 @@ function sortAndFilterFavoriteItems(
   items: any[],
   selectedBank: string,
   sortBy: string,
-  areaType: 'private_area' | 'total_area' | 'land_area'
+  areaType: 'private_area' | 'total_area' | 'land_area',
+  garageFilter: '' | 'WITH_GARAGE' | 'TWO_PLUS' | 'WITHOUT_GARAGE',
+  garageSizeFilter: GarageSizeCategory | '',
+  floorRangeFilter: FloorRangeCategory | '',
+  floorExactInput: string
 ): any[] {
-  const filtered =
+  let filtered =
     selectedBank && selectedBank !== 'ALL'
       ? items.filter((p) => (p.source || 'CAIXA').toUpperCase() === selectedBank.toUpperCase())
       : items;
+
+  const exactNum = floorExactInput.trim() !== '' ? Number(floorExactInput) : null;
+  if (garageFilter || garageSizeFilter || floorRangeFilter || (exactNum !== null && !Number.isNaN(exactNum))) {
+    filtered = filtered.filter((p) => {
+      const gf = extractPropertyGarageAndFloor(p);
+      if (garageFilter === 'WITH_GARAGE' && !(gf.parkingSpaces !== null && gf.parkingSpaces >= 1)) return false;
+      if (garageFilter === 'TWO_PLUS' && !(gf.parkingSpaces !== null && gf.parkingSpaces >= 2)) return false;
+      if (garageFilter === 'WITHOUT_GARAGE' && gf.parkingSpaces !== 0) return false;
+      if (garageSizeFilter && gf.garageSizeCategory !== garageSizeFilter) return false;
+      if (exactNum !== null && !Number.isNaN(exactNum)) {
+        if (gf.floorNumber !== exactNum) return false;
+      } else if (floorRangeFilter && gf.floorCategory !== floorRangeFilter) {
+        return false;
+      }
+      return true;
+    });
+  }
 
   const sorted = [...filtered];
   sorted.sort((a, b) => {
@@ -175,6 +202,10 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
   const [areaMaxInput, setAreaMaxInput] = useState<string>('');
   const [propertyType, setPropertyType] = useState<string>('Todos');
   const [saleModality, setSaleModality] = useState<string>('Todas');
+  const [garageFilter, setGarageFilter] = useState<'' | 'WITH_GARAGE' | 'TWO_PLUS' | 'WITHOUT_GARAGE'>('');
+  const [garageSizeFilter, setGarageSizeFilter] = useState<GarageSizeCategory | ''>('');
+  const [floorRangeFilter, setFloorRangeFilter] = useState<FloorRangeCategory | ''>('');
+  const [floorExactInput, setFloorExactInput] = useState<string>('');
 
   // Ordenação e Paginação (Seção 32 & 33)
   const [sortBy, setSortBy] = useState<
@@ -283,6 +314,10 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
         areaMax: areaMaxInput ? Number(areaMaxInput) : undefined,
         propertyType: propertyType !== 'Todos' ? propertyType : undefined,
         saleModality: saleModality !== 'Todas' ? saleModality : undefined,
+        garage: garageFilter || null,
+        garageSize: garageSizeFilter || null,
+        floorRange: floorRangeFilter || null,
+        floorExact: floorExactInput.trim() !== '' ? Number(floorExactInput) : null,
         sortBy: sortBy,
         page: targetPage,
         pageSize: pageSize,
@@ -323,6 +358,10 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     areaMaxInput,
     propertyType,
     saleModality,
+    garageFilter,
+    garageSizeFilter,
+    floorRangeFilter,
+    floorExactInput,
     sortBy,
     pageSize,
   ]);
@@ -383,8 +422,27 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     const stillFavorited = favoritePropertiesData.filter((item) =>
       activeFavKeys.has(getFavoritePropertyKey(item))
     );
-    return sortAndFilterFavoriteItems(stillFavorited, selectedBank, sortBy, areaType);
-  }, [favoritePropertiesData, favorites, selectedBank, sortBy, areaType]);
+    return sortAndFilterFavoriteItems(
+      stillFavorited,
+      selectedBank,
+      sortBy,
+      areaType,
+      garageFilter,
+      garageSizeFilter,
+      floorRangeFilter,
+      floorExactInput
+    );
+  }, [
+    favoritePropertiesData,
+    favorites,
+    selectedBank,
+    sortBy,
+    areaType,
+    garageFilter,
+    garageSizeFilter,
+    floorRangeFilter,
+    floorExactInput,
+  ]);
 
   const displayedTotalCount = onlyFavorites ? sortedFilteredFavorites.length : totalCount;
   const displayedTotalPages = onlyFavorites
@@ -413,8 +471,25 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     if (financing !== null) count++;
     if (occupancy !== null) count++;
     if (areaMinInput || areaMaxInput) count++;
+    if (garageFilter) count++;
+    if (garageSizeFilter) count++;
+    if (floorRangeFilter || floorExactInput.trim() !== '') count++;
     return count;
-  }, [propertyType, saleModality, priceMinInput, appraisalMinInput, appraisalMaxInput, financing, occupancy, areaMinInput, areaMaxInput]);
+  }, [
+    propertyType,
+    saleModality,
+    priceMinInput,
+    appraisalMinInput,
+    appraisalMaxInput,
+    financing,
+    occupancy,
+    areaMinInput,
+    areaMaxInput,
+    garageFilter,
+    garageSizeFilter,
+    floorRangeFilter,
+    floorExactInput,
+  ]);
 
   // Executar busca inicial e quando mudar a ordenação ou banco
   useEffect(() => {
@@ -441,6 +516,10 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     setAreaMaxInput('');
     setPropertyType('Todos');
     setSaleModality('Todas');
+    setGarageFilter('');
+    setGarageSizeFilter('');
+    setFloorRangeFilter('');
+    setFloorExactInput('');
     setPage(1);
   };
 
@@ -955,9 +1034,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           </div>
         </div>
 
-        {(selectedNeighborhood || streetFilter || condominiumFilter) && (
+        {(selectedNeighborhood || streetFilter || condominiumFilter || garageFilter || garageSizeFilter || floorRangeFilter || floorExactInput.trim() !== '') && (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-slate-500 font-bold uppercase text-[10px] mr-1">Localização ativa:</span>
+            <span className="text-slate-500 font-bold uppercase text-[10px] mr-1">Filtros rápidos ativos:</span>
             {condominiumFilter && (
               <button
                 type="button"
@@ -985,6 +1064,53 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-full font-bold hover:bg-amber-100"
               >
                 <span>🛣️ Rua: {streetFilter}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {garageFilter && (
+              <button
+                type="button"
+                onClick={() => setGarageFilter('')}
+                className="inline-flex items-center gap-1 bg-sky-50 text-sky-800 border border-sky-200 px-2.5 py-1 rounded-full font-bold hover:bg-sky-100"
+              >
+                <span>
+                  🚗{' '}
+                  {garageFilter === 'WITH_GARAGE'
+                    ? 'Com garagem (1+)'
+                    : garageFilter === 'TWO_PLUS'
+                    ? '2+ vagas'
+                    : 'Sem garagem'}
+                </span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {garageSizeFilter && (
+              <button
+                type="button"
+                onClick={() => setGarageSizeFilter('')}
+                className="inline-flex items-center gap-1 bg-sky-50 text-sky-800 border border-sky-200 px-2.5 py-1 rounded-full font-bold hover:bg-sky-100"
+              >
+                <span>📐 Garagem: {GARAGE_SIZE_LABELS[garageSizeFilter]}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {(floorRangeFilter || floorExactInput.trim() !== '') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFloorRangeFilter('');
+                  setFloorExactInput('');
+                }}
+                className="inline-flex items-center gap-1 bg-violet-50 text-violet-800 border border-violet-200 px-2.5 py-1 rounded-full font-bold hover:bg-violet-100"
+              >
+                <span>
+                  🏢 Andar:{' '}
+                  {floorExactInput.trim() !== ''
+                    ? floorExactInput.trim() === '0'
+                      ? 'Térreo (0)'
+                      : `${floorExactInput.trim()}º`
+                    : floorRangeFilter}
+                </span>
                 <X className="w-3 h-3" />
               </button>
             )}
@@ -1118,6 +1244,72 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                     placeholder="Até m²"
                     value={areaMaxInput}
                     onChange={(e) => setAreaMaxInput(e.target.value)}
+                    className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold"
+                  />
+                </div>
+              </div>
+
+              {/* GARAGEM (VAGAS) */}
+              <div className="space-y-1">
+                <label className="font-bold text-slate-600 uppercase text-[10px]">Garagem (Vagas)</label>
+                <select
+                  value={garageFilter}
+                  onChange={(e) => setGarageFilter(e.target.value as any)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold text-slate-800"
+                >
+                  <option value="">Todas</option>
+                  <option value="WITH_GARAGE">Com garagem (1+ vaga)</option>
+                  <option value="TWO_PLUS">2+ vagas</option>
+                  <option value="WITHOUT_GARAGE">Sem garagem</option>
+                </select>
+              </div>
+
+              {/* TAMANHO DA GARAGEM */}
+              <div className="space-y-1">
+                <label className="font-bold text-slate-600 uppercase text-[10px]">Tamanho da Garagem</label>
+                <select
+                  value={garageSizeFilter}
+                  onChange={(e) => setGarageSizeFilter(e.target.value as any)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold text-slate-800"
+                >
+                  <option value="">Todos os tamanhos</option>
+                  <option value="PEQUENA">Compacta (&lt; 11 m²)</option>
+                  <option value="MEDIA">Média (11–14,9 m²)</option>
+                  <option value="GRANDE">Grande / SUV (15–22 m²)</option>
+                  <option value="DUPLA_OU_MAIS">Dupla / Ampla (&gt; 22 m² ou 2+ vagas)</option>
+                </select>
+              </div>
+
+              {/* ANDAR / PAVIMENTO */}
+              <div className="space-y-1 md:col-span-2">
+                <label className="font-bold text-slate-600 uppercase text-[10px]">Andar / Pavimento</label>
+                <div className="grid grid-cols-3 gap-2">
+                  <select
+                    value={floorRangeFilter}
+                    onChange={(e) => {
+                      setFloorRangeFilter(e.target.value as any);
+                      if (e.target.value) setFloorExactInput('');
+                    }}
+                    className="col-span-2 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold text-slate-800"
+                  >
+                    <option value="">Todos os andares</option>
+                    <option value="TERREO">Térreo (0)</option>
+                    <option value="BAIXO">Andar baixo (1º ao 3º)</option>
+                    <option value="MEDIO">Andar médio (4º ao 7º)</option>
+                    <option value="ALTO">Andar alto (8º+)</option>
+                    <option value="COBERTURA">Cobertura</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    max={99}
+                    placeholder="Nº exato"
+                    value={floorExactInput}
+                    onChange={(e) => {
+                      setFloorExactInput(e.target.value);
+                      if (e.target.value) setFloorRangeFilter('');
+                    }}
+                    title="Informe 0 para térreo ou número exato do andar (ex: 5)"
                     className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold"
                   />
                 </div>
@@ -1401,6 +1593,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                   {(() => {
                     const auctionInfo = getAuctionValues(prop);
                     const paymentInfo = getPaymentConditions(prop);
+                    const gfInfo = extractPropertyGarageAndFloor(prop);
 
                     return (
                       <div className="p-5 space-y-4">
@@ -1632,6 +1825,38 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                           <div className={`bg-slate-100 p-2 rounded-xl border border-slate-200/60 font-bold text-slate-800 truncate ${paymentInfo.canFinance && paymentInfo.maxInstallments > 1 ? '' : 'col-span-2'}`}>
                             🏠 {isOccupied ? 'Ocupado' : isVacant ? 'Desocupado' : 'Ocupação: N/I'}
                           </div>
+
+                          {/* Garagem & Tamanho */}
+                          <div
+                            className={`p-2 rounded-xl border font-bold truncate flex items-center gap-1 ${
+                              gfInfo.hasGarage === true
+                                ? gfInfo.isFromMatriculaAi
+                                  ? 'bg-sky-100/80 border-sky-300 text-sky-950'
+                                  : 'bg-sky-50 border-sky-200 text-sky-900'
+                                : gfInfo.hasGarage === false
+                                ? 'bg-slate-100 border-slate-200/60 text-slate-600'
+                                : 'bg-slate-50 border-slate-200/60 text-slate-500'
+                            } ${gfInfo.floorLabel ? '' : 'col-span-2'}`}
+                            title={gfInfo.garageDetails || gfInfo.garageBadgeText}
+                          >
+                            <Car className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{gfInfo.garageBadgeText}</span>
+                          </div>
+
+                          {/* Andar / Pavimento */}
+                          {gfInfo.floorLabel && (
+                            <div
+                              className={`p-2 rounded-xl border font-bold truncate flex items-center gap-1 ${
+                                gfInfo.isFromMatriculaAi
+                                  ? 'bg-violet-100/80 border-violet-300 text-violet-950'
+                                  : 'bg-violet-50 border-violet-200 text-violet-900'
+                              }`}
+                              title={gfInfo.isFloorEstimated ? 'Andar estimado pelo número da unidade' : 'Andar identificado'}
+                            >
+                              <Layers className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{gfInfo.floorLabel}</span>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -1737,11 +1962,11 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
 
                         <button
                           onClick={() => setSelectedEditalProperty(prop)}
-                          title="Analisar Edital com IA"
+                          title="Abrir e analisar Matrícula PDF / Edital com IA (Garagem e Andar)"
                           className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
                         >
                           <Sparkles className="w-3.5 h-3.5" style={{ color: tenant.primaryColor }} />
-                          <span>Edital IA</span>
+                          <span>Matrícula/IA</span>
                         </button>
                       </div>
                     );
@@ -2020,6 +2245,50 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 </div>
               </div>
 
+              {/* Garagem (com tamanho) e Andar */}
+              {(() => {
+                const detailGf = extractPropertyGarageAndFloor(selectedDetailProperty);
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="bg-sky-50/70 p-3.5 rounded-2xl border border-sky-200 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sky-900 font-black text-[10px] uppercase flex items-center gap-1">
+                          <Car className="w-3.5 h-3.5 text-sky-600" /> GARAGEM & TAMANHO:
+                        </span>
+                        {detailGf.isFromMatriculaAi && (
+                          <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            ✓ Matrícula IA
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-black text-slate-900 text-sm">{detailGf.garageBadgeText}</div>
+                      {detailGf.garageSizeLabel && (
+                        <div className="text-[11px] font-bold text-sky-800">Porte: {detailGf.garageSizeLabel}</div>
+                      )}
+                      {detailGf.garageDetails && (
+                        <p className="text-[11px] text-slate-700 leading-snug">{detailGf.garageDetails}</p>
+                      )}
+                    </div>
+
+                    <div className="bg-violet-50/70 p-3.5 rounded-2xl border border-violet-200 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-violet-900 font-black text-[10px] uppercase flex items-center gap-1">
+                          <Layers className="w-3.5 h-3.5 text-violet-600" /> ANDAR / PAVIMENTO:
+                        </span>
+                        {detailGf.isFromMatriculaAi && (
+                          <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            ✓ Matrícula IA
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-black text-slate-900 text-sm">
+                        {detailGf.floorLabel || 'Não informado (analise a matrícula para confirmar)'}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Condições de Pagamento e Financiamento Bancário */}
               {(() => {
                 const pInfo = getPaymentConditions(selectedDetailProperty);
@@ -2167,7 +2436,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                   style={{ backgroundColor: tenant.primaryColor }}
                 >
                   <Sparkles className="w-4 h-4 text-white/90" />
-                  <span>Analisar Edital (IA)</span>
+                  <span>Abrir &amp; Analisar Matrícula (IA)</span>
                 </button>
 
                 <button
@@ -2249,11 +2518,23 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
         </div>
       )}
 
-      {/* Modal de Análise de Edital via G2 AI */}
+      {/* Modal de Análise de Edital & Matrícula via G2 AI */}
       {selectedEditalProperty && (
         <EditalAnalysisModal
           property={selectedEditalProperty}
           onClose={() => setSelectedEditalProperty(null)}
+          onPropertyUpdated={(updatedFields) => {
+            const targetKey = getPropSelectionKey(selectedEditalProperty);
+            const mergeProp = (item: any) =>
+              getPropSelectionKey(item) === targetKey ? { ...item, ...updatedFields } : item;
+            setProperties((prev) => prev.map(mergeProp));
+            setFavoritePropertiesData((prev) => prev.map(mergeProp));
+            setSelectedEditalProperty((prev: any) => (prev ? { ...prev, ...updatedFields } : prev));
+            setSelectedDetailProperty((prev: any) =>
+              prev && getPropSelectionKey(prev) === targetKey ? { ...prev, ...updatedFields } : prev
+            );
+            clearCatalogCaches();
+          }}
         />
       )}
 

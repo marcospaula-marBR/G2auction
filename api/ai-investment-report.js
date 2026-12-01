@@ -507,6 +507,158 @@ function computeFinancialAnalysis(prop, options, bcbBenchmark, marketOverride = 
 }
 
 // =====================================================================
+// 4B. EXTRAÇÃO DE GARAGEM (COM TAMANHO) & ANDAR
+// =====================================================================
+const ORDINAL_FLOOR_WORDS = {
+  primeiro: 1,
+  segundo: 2,
+  terceiro: 3,
+  quarto: 4,
+  quinto: 5,
+  sexto: 6,
+  setimo: 7,
+  'sétimo': 7,
+  oitavo: 8,
+  nono: 9,
+  decimo: 10,
+  'décimo': 10,
+};
+
+function extractGarageAndFloorServer(rawProp) {
+  const combined = `${rawProp?.title || ''} | ${rawProp?.address || ''} | ${String(rawProp?.description || '').replace(/<[^>]*>/g, ' ')}`;
+  const low = combined.toLowerCase();
+  const isFromMatriculaAi = Boolean(rawProp?.matricula_analyzed_at);
+
+  let spaces =
+    rawProp?.parking_spaces !== null && rawProp?.parking_spaces !== undefined && rawProp?.parking_spaces !== ''
+      ? Number(rawProp.parking_spaces)
+      : null;
+  if (spaces === null || Number.isNaN(spaces)) {
+    spaces = null;
+    if (/\bsem\s+(?:vaga|garagem)\b|\b0\s*vagas?\b/i.test(low)) {
+      spaces = 0;
+    } else {
+      const mNum = low.match(/\b(\d{1,2})\s*(?:vaga|vagas|vg\b|garagem|garagens)/i);
+      if (mNum) {
+        const n = Number(mNum[1]);
+        if (n >= 0 && n <= 20) spaces = n;
+      } else if (/\buma\s+vaga\b|\bdireito\s+a\s+(?:uma\s+)?vaga\b|\bcom\s+(?:vaga|garagem)\b/i.test(low)) {
+        spaces = 1;
+      } else if (/\bduas\s+vagas\b/i.test(low)) {
+        spaces = 2;
+      }
+    }
+  }
+
+  let garageAreaM2 =
+    rawProp?.garage_area_m2 !== null && rawProp?.garage_area_m2 !== undefined && Number(rawProp.garage_area_m2) > 0
+      ? Number(rawProp.garage_area_m2)
+      : null;
+  if (garageAreaM2 === null) {
+    const mArea = low.match(/(?:vaga|garagem|box|estacionamento)[^.;,\n]{0,50}?(\d+(?:[.,]\d{1,2})?)\s*m[²2]/i);
+    if (mArea) {
+      const val = parseFloat(mArea[1].replace(',', '.'));
+      if (Number.isFinite(val) && val >= 6 && val <= 80) {
+        garageAreaM2 = Math.round(val * 100) / 100;
+      }
+    }
+  }
+
+  let garageSizeCategory = rawProp?.garage_size_category ? String(rawProp.garage_size_category).toUpperCase() : null;
+  if (!garageSizeCategory) {
+    if (garageAreaM2 !== null) {
+      garageSizeCategory =
+        garageAreaM2 < 11 ? 'PEQUENA' : garageAreaM2 < 15 ? 'MEDIA' : garageAreaM2 <= 22 ? 'GRANDE' : 'DUPLA_OU_MAIS';
+    } else if (spaces !== null && spaces >= 2) {
+      garageSizeCategory = 'DUPLA_OU_MAIS';
+    }
+  }
+
+  let floorNumber =
+    rawProp?.floor !== null && rawProp?.floor !== undefined && rawProp?.floor !== '' ? Number(rawProp.floor) : null;
+  if (floorNumber !== null && Number.isNaN(floorNumber)) floorNumber = null;
+  let floorLabel = rawProp?.floor_label ? String(rawProp.floor_label) : null;
+  let confidence = isFromMatriculaAi ? 'MATRICULA_IA' : floorNumber !== null ? 'CONFIRMADO' : 'NAO_INFORMADO';
+
+  if (floorNumber === null) {
+    const ptLow = String(rawProp?.property_type || '').toLowerCase();
+    const isVertical = /(apart|apto|flat|kitnet|studio|sala|conjunto|loft|cobertura|duplex)/i.test(ptLow);
+    const isNonBuilding = /(terreno|lote|gleba|fazenda|s[ií]tio|ch[aá]cara|galp[aã]o)/i.test(ptLow);
+
+    if (!isNonBuilding) {
+      if (/\b(cobertura|penthouse)\b/i.test(low) && /(apart|cobertura|apto)/i.test(`${ptLow} ${low}`)) {
+        floorNumber = 99;
+        floorLabel = 'Cobertura';
+        confidence = 'CONFIRMADO';
+      } else if (/\b(?:piso|pavimento|andar)?\s*t[eé]rreo\b/i.test(low)) {
+        floorNumber = 0;
+        floorLabel = 'Térreo';
+        confidence = 'CONFIRMADO';
+      } else {
+        const mFloor = low.match(/\b(\d{1,2})\s*[º°oª]?\s*(?:andar|pavimento|pav\.?)\b/i);
+        if (mFloor) {
+          const n = Number(mFloor[1]);
+          if (n >= 1 && n <= 60) {
+            floorNumber = n;
+            floorLabel = `${n}º andar`;
+            confidence = 'CONFIRMADO';
+          }
+        } else {
+          for (const [word, val] of Object.entries(ORDINAL_FLOOR_WORDS)) {
+            if (new RegExp(`\\b${word}\\s+(?:andar|pavimento)\\b`, 'i').test(low)) {
+              floorNumber = val;
+              floorLabel = `${val}º andar`;
+              confidence = 'CONFIRMADO';
+              break;
+            }
+          }
+        }
+
+        if (floorNumber === null && isVertical) {
+          const mUnit = low.match(/\b(?:apto\.?|apartamento|apt\.?|unid\.?|unidade)\s*(?:n[°ºo.]?\s*)?(\d{2,4})\b/i);
+          if (mUnit) {
+            const digits = mUnit[1];
+            const num = Number(digits);
+            if (digits.length >= 3) {
+              const f = Math.floor(num / 100);
+              const u = num % 100;
+              if (f >= 1 && f <= 50 && u >= 0 && u <= 30) {
+                floorNumber = f;
+                floorLabel = `${f}º andar (unid. ${digits})`;
+                confidence = 'ESTIMADO_UNIDADE';
+              }
+            } else if (digits.length === 2) {
+              const f = Math.floor(num / 10);
+              const u = num % 10;
+              if (f >= 1 && f <= 9 && u >= 1 && u <= 8) {
+                floorNumber = f;
+                floorLabel = `${f}º andar (unid. ${digits})`;
+                confidence = 'ESTIMADO_UNIDADE';
+              }
+            }
+          }
+        }
+      }
+    }
+  } else if (!floorLabel) {
+    floorLabel = floorNumber === 0 ? 'Térreo' : floorNumber >= 99 ? 'Cobertura' : `${floorNumber}º andar`;
+  }
+
+  return {
+    isFromMatriculaAi,
+    hasGarage: spaces !== null ? (spaces > 0 ? 'SIM' : 'NAO') : 'NAO_CONFIRMADO',
+    spaces,
+    garageAreaM2,
+    garageSizeCategory: garageSizeCategory || 'NAO_INFORMADA',
+    garageType: rawProp?.garage_type ? String(rawProp.garage_type).toUpperCase() : 'NAO_INFORMADO',
+    garageDetails: rawProp?.garage_details ? String(rawProp.garage_details) : null,
+    floorNumber,
+    floorLabel: floorLabel || null,
+    floorConfidence: confidence,
+  };
+}
+
+// =====================================================================
 // 5. INTEGRAÇÃO GOOGLE GEMINI COM GOOGLE SEARCH GROUNDING
 // =====================================================================
 function extractJsonFromGeminiText(rawText) {
@@ -552,6 +704,9 @@ USE A FERRAMENTA DE BUSCA (Google Search) para pesquisar em tempo real:
 1. Preço real de venda por m² e valor de aluguel mensal de imóveis comparáveis nas mesmas cidades/bairros/condomínios (ZAP Imóveis, VivaReal, QuintoAndar, FipeZAP, imobiliárias locais).
 2. Perfil econômico da cidade e microrregião, liquidez do bairro, vetores de valorização e riscos locais.
 3. Verifique se a "Avaliação do Banco" está compatível com o mercado real ou se há risco de FALSO DESÁGIO (banco avaliou acima do valor de revenda real).
+4. GARAGEM E ANDAR: Para cada imóvel, pesquise o condomínio/endereço/unidade na web e combine com os metadados/descrição/matrícula fornecidos para indicar com clareza:
+   - Se HÁ GARAGEM ("SIM" | "NAO" | "NAO_CONFIRMADO"), quantas vagas, o TAMANHO/PORTE (ex: PEQUENA <11m², MEDIA 11-15m², GRANDE 15-22m², DUPLA_OU_MAIS ou NAO_INFORMADA) e tipo (coberta, descoberta, demarcada, rotativa).
+   - Em QUAL ANDAR/PAVIMENTO o imóvel fica (0 para Térreo, número inteiro para andares, 99 para Cobertura, ou null se casa/terreno/não aplicável), indicando se o condomínio costuma ter elevador e como o andar impacta a liquidez na revenda/locação.
 
 PARÂMETROS DA OPERAÇÃO:
 - Estratégia principal: ${strategy} (FLIPPING = revenda rápida, RENTAL = renda/aluguel, LIVING = moradia/patrimônio)
@@ -606,7 +761,22 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
       "pros": ["ponto forte 1", "ponto forte 2", "ponto forte 3"],
       "cons": ["ponto de atenção 1", "ponto de atenção 2"],
       "legalDiligenceChecklist": ["item edital/matrícula/débito/ocupação específico 1", "item 2", "item 3"],
-      "biddingStrategy": "Estratégia prática de lance, teto recomendado e forma de pagamento"
+      "biddingStrategy": "Estratégia prática de lance, teto recomendado e forma de pagamento",
+      "garageAnalysis": {
+        "hasGarage": "SIM | NAO | NAO_CONFIRMADO",
+        "spaces": 1,
+        "garageAreaM2": 12.5,
+        "garageSizeCategory": "PEQUENA | MEDIA | GRANDE | DUPLA_OU_MAIS | NAO_INFORMADA",
+        "garageType": "COBERTA | DESCOBERTA | DEMARCADA | INDETERMINADA | ROTATIVA | PRIVATIVA | NAO_INFORMADO",
+        "details": "Explicação objetiva sobre existência, tamanho em m² (se houver), porte compatível e fonte",
+        "source": "MATRICULA_IA | DESCRICAO_BANCO | PESQUISA_WEB | A_CONFIRMAR"
+      },
+      "floorAnalysis": {
+        "floorNumber": 4,
+        "floorLabel": "4º andar",
+        "confidence": "MATRICULA_IA | CONFIRMADO | ESTIMADO_UNIDADE | PESQUISA_WEB | NAO_INFORMADO",
+        "details": "Explicação objetiva do pavimento, elevador (se encontrado na web) e impacto na liquidez"
+      }
     }
   ]
 }`;
@@ -782,6 +952,34 @@ function buildDeterministicFallbackReport({
         'Validar 3 a 5 anúncios equivalentes no mesmo bairro/condomínio antes do lance',
       ],
       biddingStrategy: `Respeitar teto de lance seguro de R$ ${ep.financial.maxSafeBid.toLocaleString('pt-BR')} para preservar margem líquida.`,
+      garageAnalysis: {
+        hasGarage: ep.garageFloor.hasGarage,
+        spaces: ep.garageFloor.spaces,
+        garageAreaM2: ep.garageFloor.garageAreaM2,
+        garageSizeCategory: ep.garageFloor.garageSizeCategory,
+        garageType: ep.garageFloor.garageType,
+        details:
+          ep.garageFloor.garageDetails ||
+          (ep.garageFloor.hasGarage === 'SIM'
+            ? `${ep.garageFloor.spaces || 1} vaga(s) identificada(s) na ficha oficial${ep.garageFloor.garageAreaM2 ? ` (${ep.garageFloor.garageAreaM2} m²)` : ''}. Confirme porte e demarcação na matrícula.`
+            : ep.garageFloor.hasGarage === 'NAO'
+            ? 'Consta sem vaga de garagem na descrição oficial.'
+            : 'Vaga de garagem não especificada na listagem do banco; recomenda-se conferir na matrícula ou pesquisar o condomínio.'),
+        source: ep.garageFloor.isFromMatriculaAi
+          ? 'MATRICULA_IA'
+          : ep.garageFloor.hasGarage === 'NAO_CONFIRMADO'
+          ? 'A_CONFIRMAR'
+          : 'DESCRICAO_BANCO',
+      },
+      floorAnalysis: {
+        floorNumber: ep.garageFloor.floorNumber,
+        floorLabel: ep.garageFloor.floorLabel || 'Não especificado',
+        confidence: ep.garageFloor.floorConfidence,
+        details:
+          ep.garageFloor.floorLabel
+            ? `Pavimento identificado: ${ep.garageFloor.floorLabel}. Verifique presença de elevador e incidência solar.`
+            : 'Andar não informado na descrição resumida do banco; confira na matrícula PDF ou ficha do condomínio.',
+      },
     };
   });
 
@@ -882,6 +1080,7 @@ export default async function handler(req, res) {
         portalLinks,
         comparables,
         ibge: regionInfo?.ibge || null,
+        garageFloor: extractGarageAndFloorServer(p),
       };
     });
 
@@ -898,7 +1097,15 @@ export default async function handler(req, res) {
       address: ep.raw.address || null,
       areaM2: ep.financial.areaM2,
       bedrooms: ep.raw.bedrooms ?? null,
-      parkingSpaces: ep.raw.parking_spaces ?? null,
+      parkingSpaces: ep.garageFloor.spaces,
+      garageAreaM2: ep.garageFloor.garageAreaM2,
+      garageSizeCategory: ep.garageFloor.garageSizeCategory,
+      garageType: ep.garageFloor.garageType,
+      garageDetails: ep.garageFloor.garageDetails,
+      floorNumber: ep.garageFloor.floorNumber,
+      floorLabel: ep.garageFloor.floorLabel,
+      floorConfidence: ep.garageFloor.floorConfidence,
+      analyzedByMatriculaAi: ep.garageFloor.isFromMatriculaAi,
       occupancyStatus: ep.raw.occupancy_status || 'UNKNOWN',
       acceptsFinancing: ep.raw.accepts_financing ?? null,
       description: String(ep.raw.description || '').slice(0, 600),
@@ -1008,6 +1215,64 @@ export default async function handler(req, res) {
             ? aiAssess.legalDiligenceChecklist
             : [],
           biddingStrategy: aiAssess.biddingStrategy || '',
+          garageAnalysis: (() => {
+            const aiG = aiAssess.garageAnalysis || {};
+            const baseG = ep.garageFloor;
+            const resolvedSpaces = baseG.isFromMatriculaAi
+              ? baseG.spaces
+              : aiG.spaces !== null && aiG.spaces !== undefined && aiG.spaces !== ''
+              ? Number(aiG.spaces)
+              : baseG.spaces;
+            const resolvedArea = baseG.garageAreaM2 ?? (aiG.garageAreaM2 && Number(aiG.garageAreaM2) > 0 ? Number(aiG.garageAreaM2) : null);
+            return {
+              hasGarage: baseG.isFromMatriculaAi
+                ? baseG.hasGarage
+                : aiG.hasGarage || baseG.hasGarage,
+              spaces: resolvedSpaces,
+              garageAreaM2: resolvedArea,
+              garageSizeCategory:
+                baseG.isFromMatriculaAi && baseG.garageSizeCategory !== 'NAO_INFORMADA'
+                  ? baseG.garageSizeCategory
+                  : aiG.garageSizeCategory && aiG.garageSizeCategory !== 'NAO_INFORMADA'
+                  ? aiG.garageSizeCategory
+                  : baseG.garageSizeCategory,
+              garageType:
+                baseG.garageType !== 'NAO_INFORMADO'
+                  ? baseG.garageType
+                  : aiG.garageType || 'NAO_INFORMADO',
+              details:
+                baseG.garageDetails ||
+                aiG.details ||
+                'Vaga de garagem não detalhada; confirme na matrícula oficial.',
+              source: baseG.isFromMatriculaAi
+                ? 'MATRICULA_IA'
+                : aiG.source || (baseG.hasGarage === 'NAO_CONFIRMADO' ? 'A_CONFIRMAR' : 'DESCRICAO_BANCO'),
+            };
+          })(),
+          floorAnalysis: (() => {
+            const aiF = aiAssess.floorAnalysis || {};
+            const baseF = ep.garageFloor;
+            const floorNum = baseF.isFromMatriculaAi
+              ? baseF.floorNumber
+              : aiF.floorNumber !== null && aiF.floorNumber !== undefined && aiF.floorNumber !== ''
+              ? Number(aiF.floorNumber)
+              : baseF.floorNumber;
+            const floorLbl = baseF.isFromMatriculaAi
+              ? baseF.floorLabel
+              : aiF.floorLabel || baseF.floorLabel || (floorNum === 0 ? 'Térreo' : floorNum >= 99 ? 'Cobertura' : floorNum ? `${floorNum}º andar` : 'Não especificado');
+            return {
+              floorNumber: floorNum,
+              floorLabel: floorLbl || 'Não especificado',
+              confidence: baseF.isFromMatriculaAi
+                ? 'MATRICULA_IA'
+                : aiF.confidence || baseF.floorConfidence,
+              details:
+                aiF.details ||
+                (floorLbl
+                  ? `Localização estimada/identificada: ${floorLbl}.`
+                  : 'Andar não informado na ficha oficial; valide na matrícula PDF.'),
+            };
+          })(),
           financial: marketAdjustedFinancial,
           bankAppraisalFinancial: ep.financial,
           comparables: ep.comparables,

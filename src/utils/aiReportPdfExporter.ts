@@ -46,7 +46,14 @@ export function openAiInvestmentReportPdf(report: AiInvestmentReport, tenant: Te
           <strong>${escapeHtml(p.title)}</strong><br/>
           <small style="color:#64748b">${escapeHtml(p.source)} · ${escapeHtml(p.city)}/${escapeHtml(p.state)}${
         p.neighborhood ? ` · ${escapeHtml(p.neighborhood)}` : ''
-      }</small>
+      }</small><br/>
+          <small style="color:#0369a1;font-weight:700;">Garagem: ${escapeHtml(
+            p.garageAnalysis?.hasGarage === 'SIM'
+              ? `${p.garageAnalysis.spaces || 1} vaga(s)${p.garageAnalysis.garageAreaM2 ? ` (${p.garageAnalysis.garageAreaM2} m²)` : ''}`
+              : p.garageAnalysis?.hasGarage === 'NAO'
+              ? 'Não'
+              : 'A confirmar'
+          )} · Andar: ${escapeHtml(p.floorAnalysis?.floorLabel || 'N/I')}</small>
         </td>
         <td>${verdictBadgeHtml(p.verdict)}<br/><small>Score ${p.aiScore}/100</small></td>
         <td style="text-align:right">${escapeHtml(formatCurrencyBRL(p.financial.effectiveBid))}</td>
@@ -160,6 +167,22 @@ export function openAiInvestmentReportPdf(report: AiInvestmentReport, tenant: Te
         <div style="margin-top:6px;">
           <strong>Estratégia de Lance:</strong> ${escapeHtml(p.biddingStrategy)}
         </div>
+        ${
+          p.garageAnalysis || p.floorAnalysis
+            ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:7px 9px;">
+                <div><strong>Garagem (${escapeHtml(p.garageAnalysis?.source || 'IA')}):</strong> ${escapeHtml(
+                  p.garageAnalysis?.hasGarage === 'SIM'
+                    ? `${p.garageAnalysis.spaces || 1} vaga(s)${p.garageAnalysis.garageAreaM2 ? ` · ${p.garageAnalysis.garageAreaM2} m²` : ''}${p.garageAnalysis.garageSizeCategory && p.garageAnalysis.garageSizeCategory !== 'NAO_INFORMADA' ? ` (${p.garageAnalysis.garageSizeCategory})` : ''}`
+                    : p.garageAnalysis?.hasGarage === 'NAO'
+                    ? 'Sem garagem'
+                    : 'A confirmar'
+                )} — ${escapeHtml(p.garageAnalysis?.details || '')}</div>
+                <div><strong>Andar (${escapeHtml(p.floorAnalysis?.confidence || 'IA')}):</strong> ${escapeHtml(
+                  p.floorAnalysis?.floorLabel || 'N/I'
+                )} — ${escapeHtml(p.floorAnalysis?.details || '')}</div>
+              </div>`
+            : ''
+        }
         <div style="margin-top:6px;">
           <strong>Checklist Pré-Lance:</strong> ${p.legalDiligenceChecklist.map((c) => escapeHtml(c)).join(' · ')}
         </div>

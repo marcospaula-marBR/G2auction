@@ -1,6 +1,7 @@
 import type { Property, AcquisitionType, OccupancyStatus } from '../types/auction';
 import { getCityCoordinates, getNeighborhoodCoordinates, clampCoordinatesToLand } from './cityCoordinates';
 import { parseCaixaDescription, parseBrazilianNumber, extractHdnImovelFromUrl } from './caixaListImporter';
+import { extractPropertyGarageAndFloor } from './propertyAuctionHelper';
 import pgGeocodesData from '../data/praiaGrandeGeocodes.json';
 
 const pgGeocodes = pgGeocodesData as Record<string, { lat: number; lng: number }>;
@@ -147,7 +148,8 @@ export function adaptCatalogItemToProperty(raw: any, index: number = 0): Propert
     || (category === 'Casa' ? 120 : category === 'Terreno' ? 250 : category === 'Comercial' ? 45 : 68);
 
   const bedrooms = raw.bedrooms ?? descFields?.bedrooms ?? (category === 'Apartamento' ? 2 : category === 'Casa' ? 3 : 0);
-  const parkingSpaces = raw.parking_spaces ?? descFields?.parking_spaces ?? 1;
+  const gfInfo = extractPropertyGarageAndFloor(raw);
+  const parkingSpaces = gfInfo.parkingSpaces ?? descFields?.parking_spaces ?? 1;
 
   // Identificação do Banco / Origem
   const sourceCode = (raw.source || '').toUpperCase();
@@ -206,6 +208,7 @@ export function adaptCatalogItemToProperty(raw: any, index: number = 0): Propert
     bedrooms: Number(bedrooms),
     bathrooms: 2,
     parkingSpaces: Number(parkingSpaces),
+    floor: gfInfo.floorNumber ?? undefined,
     auctioneerName: raw.auctioneer || (raw.source === 'CAIXA' ? 'Mega Leilões / Leiloeiro Oficial CAIXA' : raw.source === 'SANTANDER' ? 'Zukerman / Mega Leilões Santander' : 'Sodré Santoro / Biasi Bradesco'),
     auctioneerSite: raw.source_url || 'https://venda-imoveis.caixa.gov.br',
     isAuctioneerVerified: true,

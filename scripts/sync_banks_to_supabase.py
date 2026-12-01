@@ -117,6 +117,137 @@ def parse_caixa_description(desc: str | None) -> dict[str, Any]:
     }
 
 
+ORDINAL_FLOOR_WORDS = {
+    "primeiro": 1,
+    "segundo": 2,
+    "terceiro": 3,
+    "quarto": 4,
+    "quinto": 5,
+    "sexto": 6,
+    "setimo": 7,
+    "sétimo": 7,
+    "oitavo": 8,
+    "nono": 9,
+    "decimo": 10,
+    "décimo": 10,
+}
+
+
+def extract_floor_and_garage_metadata(
+    property_type: str | None,
+    address: str | None,
+    title: str | None,
+    description: str | None,
+    existing_parking: int | None,
+) -> dict[str, Any]:
+    clean_desc = re.sub(r"<[^>]*>", " ", description or "")
+    combined = f"{title or ''} | {address or ''} | {clean_desc}"
+    low = combined.lower()
+
+    pkg = existing_parking
+    if pkg is None:
+        if re.search(r"\bsem\s+(?:vaga|garagem)\b|\b0\s*vagas?\b", low):
+            pkg = 0
+        else:
+            m_num = re.search(r"\b(\d{1,2})\s*(?:vaga|vagas|vg\b|garagem|garagens)", low)
+            if m_num:
+                n = int(m_num.group(1))
+                if 0 <= n <= 20:
+                    pkg = n
+            elif re.search(r"\buma\s+vaga\b|\bdireito\s+a\s+(?:uma\s+)?vaga\b|\bcom\s+(?:vaga|garagem)\b", low):
+                pkg = 1
+            elif re.search(r"\bduas\s+vagas\b", low):
+                pkg = 2
+            elif re.search(r"\btr[eê]s\s+vagas\b", low):
+                pkg = 3
+
+    garage_area = None
+    m_garea = re.search(
+        r"(?:vaga|garagem|box|estacionamento)[^.;,\n]{0,50}?(\d+(?:[.,]\d{1,2})?)\s*m[²2]",
+        low,
+    )
+    if m_garea:
+        try:
+            val = float(m_garea.group(1).replace(",", "."))
+            if 6.0 <= val <= 80.0:
+                garage_area = round(val, 2)
+        except Exception:
+            pass
+
+    garage_size_cat = None
+    if garage_area is not None:
+        if garage_area < 11.0:
+            garage_size_cat = "PEQUENA"
+        elif garage_area < 15.0:
+            garage_size_cat = "MEDIA"
+        elif garage_area <= 22.0:
+            garage_size_cat = "GRANDE"
+        else:
+            garage_size_cat = "DUPLA_OU_MAIS"
+    elif pkg is not None and pkg >= 2:
+        garage_size_cat = "DUPLA_OU_MAIS"
+
+    pt_low = (property_type or "").lower()
+    is_vertical = any(
+        k in pt_low for k in ("apart", "apto", "flat", "kitnet", "studio", "sala", "conjunto", "loft", "cobertura", "duplex")
+    )
+    is_non_building = any(
+        k in pt_low for k in ("terreno", "lote", "gleba", "fazenda", "sitio", "sítio", "chacara", "chácara", "galpao", "galpão")
+    )
+
+    floor_num = None
+    floor_lbl = None
+    if not is_non_building:
+        if re.search(r"\b(?:cobertura|penthouse)\b", low) and ("apart" in pt_low or "cobertura" in pt_low or "apto" in low):
+            floor_num = 99
+            floor_lbl = "Cobertura"
+        elif re.search(r"\b(?:piso|pavimento|andar)?\s*t[eé]rreo\b", low):
+            floor_num = 0
+            floor_lbl = "Térreo"
+        else:
+            m_fl = re.search(r"\b(\d{1,2})\s*[º°oª]?\s*(?:andar|pavimento|pav\.?)\b", low)
+            if m_fl:
+                n = int(m_fl.group(1))
+                if 1 <= n <= 60:
+                    floor_num = n
+                    floor_lbl = f"{n}º andar"
+            else:
+                for word, val in ORDINAL_FLOOR_WORDS.items():
+                    if re.search(rf"\b{word}\s+(?:andar|pavimento)\b", low):
+                        floor_num = val
+                        floor_lbl = f"{val}º andar"
+                        break
+
+            if floor_num is None and is_vertical:
+                m_unit = re.search(
+                    r"\b(?:apto\.?|apartamento|apt\.?|unid\.?|unidade)\s*(?:n[°ºo.]?\s*)?(\d{2,4})\b",
+                    low,
+                )
+                if m_unit:
+                    digits = m_unit.group(1)
+                    num = int(digits)
+                    if len(digits) >= 3:
+                        f = num // 100
+                        u = num % 100
+                        if 1 <= f <= 50 and 0 <= u <= 30:
+                            floor_num = f
+                            floor_lbl = f"{f}º andar (unid. {digits})"
+                    elif len(digits) == 2:
+                        f = num // 10
+                        u = num % 10
+                        if 1 <= f <= 9 and 1 <= u <= 8:
+                            floor_num = f
+                            floor_lbl = f"{f}º andar (unid. {digits})"
+
+    return {
+        "parking_spaces": pkg,
+        "garage_area_m2": garage_area,
+        "garage_size_category": garage_size_cat,
+        "floor": floor_num,
+        "floor_label": floor_lbl,
+    }
+
+
 def compute_hash(obj: dict[str, Any]) -> str:
     stable = {
         "source": obj.get("source"),
@@ -987,29 +1118,51 @@ UPSERT_COLUMNS = [
     "first_auction_value", "second_auction_value", "discount_percentage",
     "calculated_discount_percentage", "accepts_financing", "occupancy_status",
     "description", "sale_modality", "source_url", "total_area", "private_area",
-    "land_area", "bedrooms", "parking_spaces", "main_photo_url",
+    "land_area", "bedrooms", "parking_spaces", "garage_area_m2", "garage_size_category",
+    "floor", "floor_label", "main_photo_url",
     "first_auction_date", "second_auction_date", "auction_date", "auctioneer",
     "payment_conditions", "max_installments", "min_down_payment", "min_installment_value",
     "status", "source_hash", "source_generated_at", "source_file_url", "raw_list_data",
 ]
+
+MATRICULA_PROTECTED_COLS = {"parking_spaces", "garage_area_m2", "garage_size_category", "floor", "floor_label"}
 
 
 def upsert_properties_batch(conn, rows: list[dict[str, Any]], batch_size: int = 250) -> int:
     if not rows:
         return 0
 
-    # Deduplica por (source, source_property_id) dentro do mesmo lote para evitar conflito SQL
+    # Deduplica por (source, source_property_id) e enriquece andar/garagem antes do UPSERT
     dedup: dict[tuple[str, str], dict[str, Any]] = {}
     for r in rows:
-        dedup[(r["source"], str(r["source_property_id"]))] = r
+        gf = extract_floor_and_garage_metadata(
+            r.get("property_type"),
+            r.get("address"),
+            r.get("title"),
+            r.get("description"),
+            r.get("parking_spaces"),
+        )
+        enriched = dict(r)
+        enriched["parking_spaces"] = gf["parking_spaces"]
+        enriched["garage_area_m2"] = r.get("garage_area_m2") if r.get("garage_area_m2") is not None else gf["garage_area_m2"]
+        enriched["garage_size_category"] = r.get("garage_size_category") or gf["garage_size_category"]
+        enriched["floor"] = r.get("floor") if r.get("floor") is not None else gf["floor"]
+        enriched["floor_label"] = r.get("floor_label") or gf["floor_label"]
+        dedup[(r["source"], str(r["source_property_id"]))] = enriched
     unique_rows = list(dedup.values())
 
     cols_sql = ", ".join(UPSERT_COLUMNS)
-    update_assignments = ", ".join(
-        f"{col} = EXCLUDED.{col}"
-        for col in UPSERT_COLUMNS
-        if col not in ("source", "source_property_id")
-    )
+    assignments = []
+    for col in UPSERT_COLUMNS:
+        if col in ("source", "source_property_id"):
+            continue
+        if col in MATRICULA_PROTECTED_COLS:
+            assignments.append(
+                f"{col} = CASE WHEN public.properties.matricula_analyzed_at IS NOT NULL THEN public.properties.{col} ELSE COALESCE(EXCLUDED.{col}, public.properties.{col}) END"
+            )
+        else:
+            assignments.append(f"{col} = EXCLUDED.{col}")
+    update_assignments = ", ".join(assignments)
     sql = f"""
         INSERT INTO public.properties ({cols_sql})
         VALUES %s

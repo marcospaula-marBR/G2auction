@@ -44,3 +44,27 @@ export function getCaixaEditalUrl(property: any): string {
 export function getCaixaEditaisCentralUrl(): string {
   return 'https://venda-imoveis.caixa.gov.br/editais/';
 }
+
+/**
+ * Gera a URL direta padrão da Matrícula PDF na Caixa Econômica Federal quando aplicável.
+ * Formato oficial: https://venda-imoveis.caixa.gov.br/editais/matricula/{UF}/{ID_13_DIGITOS}.pdf
+ */
+export function getCaixaMatriculaUrl(property: any): string {
+  if (!property) return 'https://venda-imoveis.caixa.gov.br/';
+
+  const explicitUrl = property.matricula_url || property.matriculaUrl;
+  if (explicitUrl && typeof explicitUrl === 'string' && explicitUrl.startsWith('http')) {
+    return explicitUrl;
+  }
+
+  const source = String(property.source || property.sourceCode || 'CAIXA').trim().toUpperCase();
+  const rawId = property.source_property_id || property.sourcePropertyId || property.code || property.id || '';
+  const cleanId = String(rawId).replace(/\D/g, '');
+  const uf = String(property.state || property.address?.state || 'SP').trim().toUpperCase().slice(0, 2) || 'SP';
+
+  if (source === 'CAIXA' && cleanId && cleanId.length >= 5) {
+    return `https://venda-imoveis.caixa.gov.br/editais/matricula/${uf}/${cleanId.padStart(13, '0')}.pdf`;
+  }
+
+  return property.source_url || getCaixaPropertyPageUrl(property);
+}

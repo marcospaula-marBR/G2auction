@@ -8,6 +8,9 @@
     },
     "api/ai-investment-report.js": {
       "maxDuration": 60
+    },
+    "api/analyze-matricula.js": {
+      "maxDuration": 60
     }
   },
   "headers": [

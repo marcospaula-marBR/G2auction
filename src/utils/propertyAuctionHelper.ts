@@ -746,3 +746,253 @@ export function extractPropertyLocationTokens(prop: any): PropertyLocationTokens
   };
 }
 
+export type GarageSizeCategory = 'PEQUENA' | 'MEDIA' | 'GRANDE' | 'DUPLA_OU_MAIS';
+export type FloorRangeCategory = 'TERREO' | 'BAIXO' | 'MEDIO' | 'ALTO' | 'COBERTURA';
+
+export interface PropertyGarageAndFloorInfo {
+  hasGarage: boolean | null;
+  parkingSpaces: number | null;
+  garageAreaM2: number | null;
+  garageSizeCategory: GarageSizeCategory | null;
+  garageSizeLabel: string | null;
+  garageType: string | null;
+  garageDetails: string | null;
+  garageBadgeText: string;
+  floorNumber: number | null;
+  floorLabel: string | null;
+  floorCategory: FloorRangeCategory | null;
+  isFloorEstimated: boolean;
+  isFromMatriculaAi: boolean;
+}
+
+export const GARAGE_SIZE_LABELS: Record<GarageSizeCategory, string> = {
+  PEQUENA: 'Pequena (<11 m²)',
+  MEDIA: 'Média (11–15 m²)',
+  GRANDE: 'Grande / SUV (15–22 m²)',
+  DUPLA_OU_MAIS: 'Dupla / Ampla',
+};
+
+const ORDINAL_FLOOR_WORDS: Record<string, number> = {
+  primeiro: 1,
+  segundo: 2,
+  terceiro: 3,
+  quarto: 4,
+  quinto: 5,
+  sexto: 6,
+  setimo: 7,
+  'sétimo': 7,
+  oitavo: 8,
+  nono: 9,
+  decimo: 10,
+  'décimo': 10,
+};
+
+export function classifyGarageSizeCategory(
+  garageAreaM2: number | null,
+  parkingSpaces: number | null
+): GarageSizeCategory | null {
+  if (garageAreaM2 !== null && Number.isFinite(garageAreaM2) && garageAreaM2 > 0) {
+    if (garageAreaM2 < 11) return 'PEQUENA';
+    if (garageAreaM2 < 15) return 'MEDIA';
+    if (garageAreaM2 <= 22) return 'GRANDE';
+    return 'DUPLA_OU_MAIS';
+  }
+  if (parkingSpaces !== null && parkingSpaces >= 2) {
+    return 'DUPLA_OU_MAIS';
+  }
+  return null;
+}
+
+export function classifyFloorCategory(floor: number | null): FloorRangeCategory | null {
+  if (floor === null || !Number.isFinite(floor)) return null;
+  if (floor === 0) return 'TERREO';
+  if (floor >= 99) return 'COBERTURA';
+  if (floor >= 1 && floor <= 3) return 'BAIXO';
+  if (floor >= 4 && floor <= 7) return 'MEDIO';
+  if (floor >= 8) return 'ALTO';
+  return null;
+}
+
+/**
+ * Extrai e normaliza informações de Garagem (vagas, área em m², tamanho/tipo)
+ * e Andar/Pavimento combinando colunas gravadas no Supabase (incl. Matrícula IA)
+ * com heurísticas determinísticas sobre título, endereço e descrição.
+ */
+export function extractPropertyGarageAndFloor(prop: any): PropertyGarageAndFloorInfo {
+  const rawAddr = typeof prop?.address === 'object' ? prop?.address?.street || '' : String(prop?.address || '');
+  const rawTitle = String(prop?.title || '');
+  const rawDesc = String(prop?.description || '').replace(/<[^>]*>/g, ' ');
+  const combined = `${rawTitle} | ${rawAddr} | ${rawDesc}`;
+  const low = combined.toLowerCase();
+
+  const isFromMatriculaAi = Boolean(prop?.matricula_analyzed_at);
+
+  // 1. Garagem: vagas + área em m² + categoria + tipo
+  let parkingSpaces: number | null =
+    prop?.parking_spaces !== null && prop?.parking_spaces !== undefined && prop?.parking_spaces !== ''
+      ? Number(prop.parking_spaces)
+      : prop?.parkingSpaces !== null && prop?.parkingSpaces !== undefined
+      ? Number(prop.parkingSpaces)
+      : null;
+
+  if (parkingSpaces === null || Number.isNaN(parkingSpaces)) {
+    parkingSpaces = null;
+    if (/\bsem\s+(?:vaga|garagem)\b|\b0\s*vagas?\b/i.test(low)) {
+      parkingSpaces = 0;
+    } else {
+      const mVagas = low.match(/\b(\d{1,2})\s*(?:vaga|vagas|vg\b|garagem|garagens)/i);
+      if (mVagas) {
+        const n = Number(mVagas[1]);
+        if (n >= 0 && n <= 20) parkingSpaces = n;
+      } else if (/\buma\s+vaga\b|\bdireito\s+a\s+(?:uma\s+)?vaga\b|\bcom\s+(?:vaga|garagem)\b/i.test(low)) {
+        parkingSpaces = 1;
+      } else if (/\bduas\s+vagas\b/i.test(low)) {
+        parkingSpaces = 2;
+      } else if (/\btr[eê]s\s+vagas\b/i.test(low)) {
+        parkingSpaces = 3;
+      }
+    }
+  }
+
+  let garageAreaM2: number | null =
+    prop?.garage_area_m2 !== null && prop?.garage_area_m2 !== undefined && Number(prop.garage_area_m2) > 0
+      ? Number(prop.garage_area_m2)
+      : null;
+
+  if (garageAreaM2 === null) {
+    const mArea = low.match(/(?:vaga|garagem|box|estacionamento)[^.;,\n]{0,50}?(\d+(?:[.,]\d{1,2})?)\s*m[²2]/i);
+    if (mArea) {
+      const parsed = parseFloat(mArea[1].replace(',', '.'));
+      if (Number.isFinite(parsed) && parsed >= 6 && parsed <= 80) {
+        garageAreaM2 = Math.round(parsed * 100) / 100;
+      }
+    }
+  }
+
+  const rawCat = String(prop?.garage_size_category || '').trim().toUpperCase() as GarageSizeCategory;
+  const garageSizeCategory: GarageSizeCategory | null =
+    rawCat && rawCat in GARAGE_SIZE_LABELS
+      ? rawCat
+      : classifyGarageSizeCategory(garageAreaM2, parkingSpaces);
+
+  const garageSizeLabel = garageSizeCategory ? GARAGE_SIZE_LABELS[garageSizeCategory] : null;
+  const garageType = prop?.garage_type ? String(prop.garage_type) : null;
+  const garageDetails = prop?.garage_details ? String(prop.garage_details) : null;
+  const hasGarage: boolean | null =
+    parkingSpaces !== null ? parkingSpaces > 0 : garageAreaM2 !== null ? true : null;
+
+  let garageBadgeText = 'Garagem: N/I';
+  if (parkingSpaces === 0) {
+    garageBadgeText = 'Sem garagem';
+  } else if (parkingSpaces !== null && parkingSpaces > 0) {
+    const base = `${parkingSpaces} ${parkingSpaces === 1 ? 'vaga' : 'vagas'}`;
+    if (garageAreaM2) {
+      const shortCat =
+        garageSizeCategory === 'PEQUENA'
+          ? 'Pequena'
+          : garageSizeCategory === 'MEDIA'
+          ? 'Média'
+          : garageSizeCategory === 'GRANDE'
+          ? 'Grande'
+          : garageSizeCategory === 'DUPLA_OU_MAIS'
+          ? 'Ampla'
+          : '';
+      garageBadgeText = `${base} · ${garageAreaM2.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m²${shortCat ? ` (${shortCat})` : ''}`;
+    } else if (garageSizeCategory === 'DUPLA_OU_MAIS') {
+      garageBadgeText = `${base} (Dupla/Ampla)`;
+    } else if (garageType) {
+      garageBadgeText = `${base} (${garageType.toLowerCase()})`;
+    } else {
+      garageBadgeText = base;
+    }
+  }
+
+  // 2. Andar / Pavimento
+  let floorNumber: number | null =
+    prop?.floor !== null && prop?.floor !== undefined && prop?.floor !== ''
+      ? Number(prop.floor)
+      : null;
+  if (floorNumber !== null && Number.isNaN(floorNumber)) floorNumber = null;
+
+  let floorLabel: string | null = prop?.floor_label ? String(prop.floor_label) : null;
+  let isFloorEstimated = Boolean(floorLabel && floorLabel.includes('unid.'));
+
+  if (floorNumber === null) {
+    const ptLow = String(prop?.property_type || prop?.category || '').toLowerCase();
+    const isVertical = /(apart|apto|flat|kitnet|studio|sala|conjunto|loft|cobertura|duplex)/i.test(ptLow);
+    const isNonBuilding = /(terreno|lote|gleba|fazenda|s[ií]tio|ch[aá]cara|galp[aã]o)/i.test(ptLow);
+
+    if (!isNonBuilding) {
+      if (/\b(cobertura|penthouse)\b/i.test(low) && /(apart|cobertura|apto)/i.test(ptLow + ' ' + low)) {
+        floorNumber = 99;
+        floorLabel = 'Cobertura';
+      } else if (/\b(?:piso|pavimento|andar)?\s*t[eé]rreo\b/i.test(low)) {
+        floorNumber = 0;
+        floorLabel = 'Térreo';
+      } else {
+        const mFloor = low.match(/\b(\d{1,2})\s*[º°oª]?\s*(?:andar|pavimento|pav\.?)\b/i);
+        if (mFloor) {
+          const n = Number(mFloor[1]);
+          if (n >= 1 && n <= 60) {
+            floorNumber = n;
+            floorLabel = `${n}º andar`;
+          }
+        } else {
+          for (const [word, val] of Object.entries(ORDINAL_FLOOR_WORDS)) {
+            if (new RegExp(`\\b${word}\\s+(?:andar|pavimento)\\b`, 'i').test(low)) {
+              floorNumber = val;
+              floorLabel = `${val}º andar`;
+              break;
+            }
+          }
+        }
+
+        if (floorNumber === null && isVertical) {
+          const mUnit = low.match(
+            /\b(?:apto\.?|apartamento|apt\.?|unid\.?|unidade)\s*(?:n[°ºo.]?\s*)?(\d{2,4})\b/i
+          );
+          if (mUnit) {
+            const digits = mUnit[1];
+            const num = Number(digits);
+            if (digits.length >= 3) {
+              const f = Math.floor(num / 100);
+              const u = num % 100;
+              if (f >= 1 && f <= 50 && u >= 0 && u <= 30) {
+                floorNumber = f;
+                floorLabel = `${f}º andar (unid. ${digits})`;
+                isFloorEstimated = true;
+              }
+            } else if (digits.length === 2) {
+              const f = Math.floor(num / 10);
+              const u = num % 10;
+              if (f >= 1 && f <= 9 && u >= 1 && u <= 8) {
+                floorNumber = f;
+                floorLabel = `${f}º andar (unid. ${digits})`;
+                isFloorEstimated = true;
+              }
+            }
+          }
+        }
+      }
+    }
+  } else if (!floorLabel) {
+    floorLabel = floorNumber === 0 ? 'Térreo' : floorNumber >= 99 ? 'Cobertura' : `${floorNumber}º andar`;
+  }
+
+  return {
+    hasGarage,
+    parkingSpaces,
+    garageAreaM2,
+    garageSizeCategory,
+    garageSizeLabel,
+    garageType,
+    garageDetails,
+    garageBadgeText,
+    floorNumber,
+    floorLabel,
+    floorCategory: classifyFloorCategory(floorNumber),
+    isFloorEstimated,
+    isFromMatriculaAi,
+  };
+}
+

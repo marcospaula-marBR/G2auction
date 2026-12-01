@@ -18,6 +18,8 @@ import {
   Globe,
   BarChart3,
   History,
+  Car,
+  Layers,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -687,6 +689,42 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                             {p.neighborhood ? ` · Bairro: ${p.neighborhood}` : ''}
                             {p.financial.areaM2 ? ` · ${p.financial.areaM2} m²` : ''}
                           </p>
+                          {(p.garageAnalysis || p.floorAnalysis) && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              {p.garageAnalysis && (
+                                <span
+                                  className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1 ${
+                                    p.garageAnalysis.hasGarage === 'SIM'
+                                      ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                      : p.garageAnalysis.hasGarage === 'NAO'
+                                      ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  <Car className="w-3 h-3" />
+                                  <span>
+                                    {p.garageAnalysis.hasGarage === 'SIM'
+                                      ? `${p.garageAnalysis.spaces || 1} vaga(s)${
+                                          p.garageAnalysis.garageAreaM2 ? ` · ${p.garageAnalysis.garageAreaM2} m²` : ''
+                                        }${
+                                          p.garageAnalysis.garageSizeCategory && p.garageAnalysis.garageSizeCategory !== 'NAO_INFORMADA'
+                                            ? ` (${p.garageAnalysis.garageSizeCategory})`
+                                            : ''
+                                        }`
+                                      : p.garageAnalysis.hasGarage === 'NAO'
+                                      ? 'Sem garagem'
+                                      : 'Garagem a confirmar'}
+                                  </span>
+                                </span>
+                              )}
+                              {p.floorAnalysis && (
+                                <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full border bg-violet-50 text-violet-800 border-violet-200 inline-flex items-center gap-1">
+                                  <Layers className="w-3 h-3" />
+                                  <span>{p.floorAnalysis.floorLabel || 'Andar N/I'}</span>
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         <div className="text-right">
@@ -794,6 +832,60 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                       <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 text-indigo-950">
                         <strong className="font-black">🎯 Estratégia Recomendada:</strong> {p.biddingStrategy}
                       </div>
+
+                      {(p.garageAnalysis || p.floorAnalysis) && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {p.garageAnalysis && (
+                            <div className="bg-sky-50/70 border border-sky-200 rounded-2xl p-3 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-black text-sky-900 text-[10px] uppercase flex items-center gap-1">
+                                  <Car className="w-3.5 h-3.5 text-sky-600" />
+                                  <span>Garagem & Porte (Pesquisa IA)</span>
+                                </span>
+                                <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-white border border-sky-200 text-sky-800">
+                                  {p.garageAnalysis.source}
+                                </span>
+                              </div>
+                              <div className="font-black text-slate-900 text-xs">
+                                {p.garageAnalysis.hasGarage === 'SIM'
+                                  ? `Sim · ${p.garageAnalysis.spaces || 1} vaga(s)${
+                                      p.garageAnalysis.garageAreaM2 ? ` · ${p.garageAnalysis.garageAreaM2} m²` : ''
+                                    }${
+                                      p.garageAnalysis.garageSizeCategory && p.garageAnalysis.garageSizeCategory !== 'NAO_INFORMADA'
+                                        ? ` · Porte: ${p.garageAnalysis.garageSizeCategory}`
+                                        : ''
+                                    }${
+                                      p.garageAnalysis.garageType && p.garageAnalysis.garageType !== 'NAO_INFORMADO'
+                                        ? ` (${p.garageAnalysis.garageType})`
+                                        : ''
+                                    }`
+                                  : p.garageAnalysis.hasGarage === 'NAO'
+                                  ? 'Sem vaga de garagem'
+                                  : 'Existência/porte a confirmar na matrícula'}
+                              </div>
+                              <p className="text-[11px] text-sky-950 leading-snug">{p.garageAnalysis.details}</p>
+                            </div>
+                          )}
+
+                          {p.floorAnalysis && (
+                            <div className="bg-violet-50/70 border border-violet-200 rounded-2xl p-3 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-black text-violet-900 text-[10px] uppercase flex items-center gap-1">
+                                  <Layers className="w-3.5 h-3.5 text-violet-600" />
+                                  <span>Andar & Pavimento (Pesquisa IA)</span>
+                                </span>
+                                <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-white border border-violet-200 text-violet-800">
+                                  {p.floorAnalysis.confidence}
+                                </span>
+                              </div>
+                              <div className="font-black text-slate-900 text-xs">
+                                {p.floorAnalysis.floorLabel || 'Não especificado'}
+                              </div>
+                              <p className="text-[11px] text-violet-950 leading-snug">{p.floorAnalysis.details}</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* Deep Links 1-Clique nos Portais */}
                       <div className="flex flex-wrap items-center gap-2 pt-1">

@@ -12,26 +12,96 @@ import {
   DollarSign,
   Building2,
   AlertTriangle,
+  Upload,
+  Loader2,
+  Car,
+  Layers,
 } from 'lucide-react';
 import { formatCurrencyBRL } from '../utils/financial';
-import { getCaixaEditalUrl, getCaixaPropertyPageUrl, getCaixaEditaisCentralUrl } from '../utils/caixaEditalHelper';
+import {
+  getCaixaEditalUrl,
+  getCaixaPropertyPageUrl,
+  getCaixaEditaisCentralUrl,
+  getCaixaMatriculaUrl,
+} from '../utils/caixaEditalHelper';
 import { analyzePropertyWithG2AI } from '../utils/aiEditalEngine';
+import { GARAGE_SIZE_LABELS, type GarageSizeCategory } from '../utils/propertyAuctionHelper';
 import { PropertyHeaderSummary } from './PropertyHeaderSummary';
+
+interface MatriculaAiAnalysis {
+  hasGarage: boolean | null;
+  parkingSpaces: number | null;
+  garageAreaM2: number | null;
+  garageDimensions: string | null;
+  garageSizeCategory: string | null;
+  garageType: string | null;
+  garageDetails: string | null;
+  floor: number | null;
+  floorLabel: string | null;
+  floorDetails: string | null;
+  registrationNumber: string | null;
+  registryOffice: string | null;
+  encumbrancesSummary: string[];
+  summary: string;
+}
 
 interface EditalAnalysisModalProps {
   property: any;
   onClose: () => void;
+  onPropertyUpdated?: (updatedFields: Record<string, any>) => void;
 }
 
 export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
   property,
   onClose,
+  onPropertyUpdated,
 }) => {
   const propertyId = property.source_property_id || property.code || property.id || '1444411844663';
   const cleanId = String(propertyId).replace(/\D/g, '');
   const editalUrl = getCaixaEditalUrl(property);
   const propertyPageUrl = getCaixaPropertyPageUrl(property);
   const centralEditaisUrl = getCaixaEditaisCentralUrl();
+  const matriculaUrl = getCaixaMatriculaUrl(property);
+
+  const [isAnalyzingMatricula, setIsAnalyzingMatricula] = useState(false);
+  const [matriculaNotice, setMatriculaNotice] = useState<{
+    type: 'info' | 'warning' | 'error' | 'success';
+    text: string;
+    officialUrl?: string | null;
+  } | null>(null);
+  const [matriculaResult, setMatriculaResult] = useState<{
+    analysis: MatriculaAiAnalysis;
+    modelUsed?: string;
+    savedToDatabase?: boolean;
+  } | null>(() => {
+    const existing = property?.raw_detail_data?.matriculaAiAnalysis;
+    if (existing) {
+      return { analysis: existing, savedToDatabase: true };
+    }
+    if (property?.matricula_analyzed_at) {
+      return {
+        savedToDatabase: true,
+        analysis: {
+          hasGarage: property.parking_spaces !== null ? Number(property.parking_spaces) > 0 : null,
+          parkingSpaces: property.parking_spaces ?? null,
+          garageAreaM2: property.garage_area_m2 ?? null,
+          garageDimensions: null,
+          garageSizeCategory: property.garage_size_category ?? null,
+          garageType: property.garage_type ?? null,
+          garageDetails: property.garage_details ?? null,
+          floor: property.floor ?? null,
+          floorLabel: property.floor_label ?? null,
+          floorDetails: null,
+          registrationNumber: property.registration_number ?? null,
+          registryOffice: property.registry_office ?? null,
+          encumbrancesSummary: [],
+          summary: '',
+        },
+      };
+    }
+    return null;
+  });
+  const [needsManualPdfUpload, setNeedsManualPdfUpload] = useState(false);
   
   const city = property.city || property.address?.city || 'São Paulo';
   const state = property.state || property.address?.state || 'SP';
@@ -66,6 +136,136 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
       setChatHistory((prev) => [...prev, { sender: 'ai', text: analysis.responseText }]);
       setIsAsking(false);
     }, 600);
+  };
+
+  const handleAnalyzeMatriculaUrl = async () => {
+    setIsAnalyzingMatricula(true);
+    setMatriculaNotice(null);
+    try {
+      const resp = await fetch('/api/analyze-matricula', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          propertyId: property.id,
+          source: property.source || property.sourceCode || 'CAIXA',
+          sourcePropertyId: property.source_property_id || property.sourcePropertyId || cleanId,
+          state: property.state || property.address?.state || 'SP',
+          matriculaUrl,
+          sourceUrl: property.source_url || propertyPageUrl,
+        }),
+      });
+      const data = await resp.json();
+      if (data?.ok && data?.analysis) {
+        setMatriculaResult({
+          analysis: data.analysis,
+          modelUsed: data.modelUsed,
+          savedToDatabase: Boolean(data.savedToDatabase),
+        });
+        setNeedsManualPdfUpload(false);
+        setMatriculaNotice({
+          type: 'success',
+          text: data.savedToDatabase
+            ? 'Matrícula auditada com Gemini IA e salva no catálogo (cards e filtros atualizados).'
+            : 'Matrícula auditada com Gemini IA.',
+        });
+        if (data.updatedFields && onPropertyUpdated) {
+          onPropertyUpdated(data.updatedFields);
+        }
+      } else if (data?.requiresManualPdf) {
+        setNeedsManualPdfUpload(true);
+        setMatriculaNotice({
+          type: 'warning',
+          text:
+            data.message ||
+            'O banco bloqueou o download automático em nuvem. Baixe o PDF no seu navegador e envie abaixo.',
+          officialUrl: data.officialMatriculaUrl || matriculaUrl,
+        });
+      } else {
+        setMatriculaNotice({
+          type: 'error',
+          text: data?.error || 'Não foi possível analisar a matrícula.',
+        });
+      }
+    } catch (err: any) {
+      setNeedsManualPdfUpload(true);
+      setMatriculaNotice({
+        type: 'warning',
+        text: err?.message || 'Erro de rede ao consultar /api/analyze-matricula. Envie o PDF manualmente abaixo.',
+        officialUrl: matriculaUrl,
+      });
+    } finally {
+      setIsAnalyzingMatricula(false);
+    }
+  };
+
+  const handleUploadMatriculaPdf = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
+    if (!file) return;
+
+    if (file.size > 3.2 * 1024 * 1024) {
+      setMatriculaNotice({
+        type: 'error',
+        text: 'O arquivo PDF excede 3,2 MB. Compacte o PDF antes de enviar.',
+      });
+      inputEl.value = '';
+      return;
+    }
+
+    setIsAnalyzingMatricula(true);
+    setMatriculaNotice(null);
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      try {
+        const dataUrl = String(evt.target?.result || '');
+        const resp = await fetch('/api/analyze-matricula', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            propertyId: property.id,
+            source: property.source || property.sourceCode || 'CAIXA',
+            sourcePropertyId: property.source_property_id || property.sourcePropertyId || cleanId,
+            state: property.state || property.address?.state || 'SP',
+            matriculaUrl,
+            sourceUrl: property.source_url || propertyPageUrl,
+            pdfBase64: dataUrl,
+            fileName: file.name,
+          }),
+        });
+        const data = await resp.json();
+        if (data?.ok && data?.analysis) {
+          setMatriculaResult({
+            analysis: data.analysis,
+            modelUsed: data.modelUsed,
+            savedToDatabase: Boolean(data.savedToDatabase),
+          });
+          setNeedsManualPdfUpload(false);
+          setMatriculaNotice({
+            type: 'success',
+            text: data.savedToDatabase
+              ? `Matrícula "${file.name}" analisada com IA e salva no catálogo (cards e filtros atualizados).`
+              : `Matrícula "${file.name}" analisada com Gemini IA.`,
+          });
+          if (data.updatedFields && onPropertyUpdated) {
+            onPropertyUpdated(data.updatedFields);
+          }
+        } else {
+          setMatriculaNotice({
+            type: 'error',
+            text: data?.error || 'Erro ao analisar o PDF enviado.',
+          });
+        }
+      } catch (err: any) {
+        setMatriculaNotice({
+          type: 'error',
+          text: err?.message || 'Erro ao enviar PDF para análise IA.',
+        });
+      } finally {
+        inputEl.value = '';
+        setIsAnalyzingMatricula(false);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   return (
@@ -131,6 +331,185 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
                 <span>[ 🔗 PÁGINA DO IMÓVEL NA CAIXA ]</span>
               </a>
             </div>
+          </div>
+
+          {/* PAINEL DE MATRÍCULA PDF + IA (TAMANHO DA GARAGEM, VAGAS & ANDAR) */}
+          <div className="bg-white p-5 rounded-3xl border border-indigo-200/90 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-indigo-700 font-black text-xs uppercase tracking-wider">
+                  <Car className="w-4 h-4" />
+                  <span>Auditoria de Matrícula PDF com IA (Garagem, Área em m² & Andar)</span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1">
+                  Abra a matrícula oficial ou envie o PDF para o Gemini IA ler todas as averbações, medir o tamanho da vaga de garagem (m²) e confirmar o andar nos cards e filtros.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <a
+                  href={matriculaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
+                  <span>1. Abrir Matrícula PDF</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={handleAnalyzeMatriculaUrl}
+                  disabled={isAnalyzingMatricula}
+                  className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-black text-xs px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm transition-colors"
+                >
+                  {isAnalyzingMatricula ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>Analisar Automaticamente (IA)</span>
+                </button>
+
+                <label
+                  className={`px-3.5 py-2.5 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer transition-colors border ${
+                    needsManualPdfUpload
+                      ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 border-amber-400 shadow-sm'
+                      : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>2. Enviar PDF da Matrícula</span>
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="hidden"
+                    disabled={isAnalyzingMatricula}
+                    onChange={handleUploadMatriculaPdf}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {matriculaNotice && (
+              <div
+                className={`p-3 rounded-2xl border text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
+                  matriculaNotice.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : matriculaNotice.type === 'warning'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-red-50 border-red-200 text-red-900'
+                }`}
+              >
+                <span>{matriculaNotice.text}</span>
+                {matriculaNotice.officialUrl && (
+                  <a
+                    href={matriculaNotice.officialUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold text-[11px] inline-flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Baixar Matrícula Oficial</span>
+                  </a>
+                )}
+              </div>
+            )}
+
+            {matriculaResult && (() => {
+              const m = matriculaResult.analysis;
+              const catKey = String(m.garageSizeCategory || '').toUpperCase() as GarageSizeCategory;
+              const catLabel = catKey in GARAGE_SIZE_LABELS ? GARAGE_SIZE_LABELS[catKey] : m.garageSizeCategory;
+              return (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-black text-slate-900 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <span>Resultado da Auditoria de Matrícula (IA)</span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {matriculaResult.modelUsed && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
+                          {matriculaResult.modelUsed}
+                        </span>
+                      )}
+                      {matriculaResult.savedToDatabase && (
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                          ✓ Salvo nos cards e filtros
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                        <Car className="w-3 h-3 text-sky-600" /> Garagem & Tamanho
+                      </span>
+                      <div className="font-black text-slate-900">
+                        {m.hasGarage === false || m.parkingSpaces === 0
+                          ? 'Sem garagem'
+                          : m.parkingSpaces
+                          ? `${m.parkingSpaces} vaga(s)`
+                          : m.hasGarage
+                          ? 'Possui garagem'
+                          : 'Não especificada'}
+                        {m.garageAreaM2 ? ` · ${m.garageAreaM2.toLocaleString('pt-BR')} m²` : ''}
+                      </div>
+                      {catLabel && m.garageSizeCategory !== 'NAO_INFORMADA' && (
+                        <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200">
+                          Porte: {catLabel}
+                        </span>
+                      )}
+                      {m.garageDimensions && (
+                        <p className="text-[11px] text-slate-600">Dimensões: {m.garageDimensions}</p>
+                      )}
+                      {m.garageType && (
+                        <p className="text-[11px] text-slate-600">Tipo: {m.garageType}</p>
+                      )}
+                      {m.garageDetails && (
+                        <p className="text-[11px] text-slate-700 leading-snug">{m.garageDetails}</p>
+                      )}
+                    </div>
+
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                        <Layers className="w-3 h-3 text-violet-600" /> Andar Confirmado
+                      </span>
+                      <div className="font-black text-slate-900">
+                        {m.floorLabel || 'Não especificado'}
+                      </div>
+                      {m.floorDetails && (
+                        <p className="text-[11px] text-slate-700 leading-snug">{m.floorDetails}</p>
+                      )}
+                    </div>
+
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                        <FileText className="w-3 h-3 text-emerald-600" /> Registro & Ônus
+                      </span>
+                      <div className="font-bold text-slate-900">
+                        {m.registrationNumber ? `Matrícula ${m.registrationNumber}` : 'Matrícula'}
+                        {m.registryOffice ? ` · ${m.registryOffice}` : ''}
+                      </div>
+                      {m.encumbrancesSummary?.length > 0 && (
+                        <ul className="text-[11px] text-slate-700 space-y-0.5">
+                          {m.encumbrancesSummary.map((item, idx) => (
+                            <li key={idx}>• {item}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+
+                  {m.summary && (
+                    <p className="text-[11px] text-slate-700 bg-white border border-slate-200 rounded-xl p-2.5 leading-relaxed">
+                      <strong>Síntese da Matrícula:</strong> {m.summary}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Alerta de Construção Não Averbada se Detectado na Descrição Real */}

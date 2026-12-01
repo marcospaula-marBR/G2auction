@@ -45,6 +45,23 @@ export interface AiPropertyFinancialBlock {
   };
 }
 
+export interface AiGarageAnalysis {
+  hasGarage: 'SIM' | 'NAO' | 'NAO_CONFIRMADO' | string;
+  spaces: number | null;
+  garageAreaM2: number | null;
+  garageSizeCategory: 'PEQUENA' | 'MEDIA' | 'GRANDE' | 'DUPLA_OU_MAIS' | 'NAO_INFORMADA' | string;
+  garageType: string | null;
+  details: string;
+  source: 'MATRICULA_IA' | 'DESCRICAO_BANCO' | 'PESQUISA_WEB' | 'A_CONFIRMAR' | string;
+}
+
+export interface AiFloorAnalysis {
+  floorNumber: number | null;
+  floorLabel: string;
+  confidence: 'MATRICULA_IA' | 'CONFIRMADO' | 'ESTIMADO_UNIDADE' | 'PESQUISA_WEB' | 'NAO_INFORMADO' | string;
+  details: string;
+}
+
 export interface AiPropertyAnalysis {
   propertyId: string;
   source: string;
@@ -76,6 +93,8 @@ export interface AiPropertyAnalysis {
   cons: string[];
   legalDiligenceChecklist: string[];
   biddingStrategy: string;
+  garageAnalysis?: AiGarageAnalysis;
+  floorAnalysis?: AiFloorAnalysis;
   financial: AiPropertyFinancialBlock;
   bankAppraisalFinancial: AiPropertyFinancialBlock;
   comparables: {

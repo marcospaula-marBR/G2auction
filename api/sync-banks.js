@@ -195,6 +195,129 @@ function parseCsvLine(line, delimiter = ';') {
   return result.map((c) => c.replace(/^["']|["']$/g, '').trim());
 }
 
+const ORDINAL_FLOOR_WORDS = {
+  primeiro: 1,
+  segundo: 2,
+  terceiro: 3,
+  quarto: 4,
+  quinto: 5,
+  sexto: 6,
+  setimo: 7,
+  'sétimo': 7,
+  oitavo: 8,
+  nono: 9,
+  decimo: 10,
+  'décimo': 10,
+};
+
+function extractFloorAndGarageMetadata(propertyType, address, title, description, existingParking) {
+  const combined = `${title || ''} | ${address || ''} | ${String(description || '').replace(/<[^>]*>/g, ' ')}`;
+  const low = combined.toLowerCase();
+
+  let parkingSpaces = existingParking ?? null;
+  if (parkingSpaces === null || parkingSpaces === undefined || Number.isNaN(Number(parkingSpaces))) {
+    parkingSpaces = null;
+    if (/\bsem\s+(?:vaga|garagem)\b|\b0\s*vagas?\b/i.test(low)) {
+      parkingSpaces = 0;
+    } else {
+      const mNum = low.match(/\b(\d{1,2})\s*(?:vaga|vagas|vg\b|garagem|garagens)/i);
+      if (mNum) {
+        const n = Number(mNum[1]);
+        if (n >= 0 && n <= 20) parkingSpaces = n;
+      } else if (/\buma\s+vaga\b|\bdireito\s+a\s+(?:uma\s+)?vaga\b|\bcom\s+(?:vaga|garagem)\b/i.test(low)) {
+        parkingSpaces = 1;
+      } else if (/\bduas\s+vagas\b/i.test(low)) {
+        parkingSpaces = 2;
+      } else if (/\btr[eê]s\s+vagas\b/i.test(low)) {
+        parkingSpaces = 3;
+      }
+    }
+  } else {
+    parkingSpaces = Number(parkingSpaces);
+  }
+
+  let garageAreaM2 = null;
+  const mGarea = low.match(/(?:vaga|garagem|box|estacionamento)[^.;,\n]{0,50}?(\d+(?:[.,]\d{1,2})?)\s*m[²2]/i);
+  if (mGarea) {
+    const val = parseFloat(mGarea[1].replace(',', '.'));
+    if (Number.isFinite(val) && val >= 6 && val <= 80) {
+      garageAreaM2 = Math.round(val * 100) / 100;
+    }
+  }
+
+  let garageSizeCategory = null;
+  if (garageAreaM2 !== null) {
+    garageSizeCategory =
+      garageAreaM2 < 11 ? 'PEQUENA' : garageAreaM2 < 15 ? 'MEDIA' : garageAreaM2 <= 22 ? 'GRANDE' : 'DUPLA_OU_MAIS';
+  } else if (parkingSpaces !== null && parkingSpaces >= 2) {
+    garageSizeCategory = 'DUPLA_OU_MAIS';
+  }
+
+  const ptLow = String(propertyType || '').toLowerCase();
+  const isVerticalUnit = /(apart|apto|flat|kitnet|studio|sala|conjunto|loft|cobertura|duplex)/i.test(ptLow);
+  const isNonBuilding = /(terreno|lote|gleba|fazenda|s[ií]tio|ch[aá]cara|galp[aã]o)/i.test(ptLow);
+
+  let floor = null;
+  let floorLabel = null;
+  if (!isNonBuilding) {
+    if (/\b(cobertura|penthouse)\b/i.test(low) && /(apart|cobertura|apto)/i.test(`${ptLow} ${low}`)) {
+      floor = 99;
+      floorLabel = 'Cobertura';
+    } else if (/\b(?:piso|pavimento|andar)?\s*t[eé]rreo\b/i.test(low)) {
+      floor = 0;
+      floorLabel = 'Térreo';
+    } else {
+      const mFloor = low.match(/\b(\d{1,2})\s*[º°oª]?\s*(?:andar|pavimento|pav\.?)\b/i);
+      if (mFloor) {
+        const n = Number(mFloor[1]);
+        if (n >= 1 && n <= 60) {
+          floor = n;
+          floorLabel = `${n}º andar`;
+        }
+      } else {
+        for (const [word, val] of Object.entries(ORDINAL_FLOOR_WORDS)) {
+          if (new RegExp(`\\b${word}\\s+(?:andar|pavimento)\\b`, 'i').test(low)) {
+            floor = val;
+            floorLabel = `${val}º andar`;
+            break;
+          }
+        }
+      }
+
+      if (floor === null && isVerticalUnit) {
+        const mUnit = low.match(/\b(?:apto\.?|apartamento|apt\.?|unid\.?|unidade)\s*(?:n[°ºo.]?\s*)?(\d{2,4})\b/i);
+        if (mUnit) {
+          const digits = mUnit[1];
+          const num = Number(digits);
+          if (digits.length >= 3) {
+            const f = Math.floor(num / 100);
+            const u = num % 100;
+            if (f >= 1 && f <= 50 && u >= 0 && u <= 30) {
+              floor = f;
+              floorLabel = `${f}º andar (unid. ${digits})`;
+            }
+          } else if (digits.length === 2) {
+            const f = Math.floor(num / 10);
+            const u = num % 10;
+            if (f >= 1 && f <= 9 && u >= 1 && u <= 8) {
+              floor = f;
+              floorLabel = `${f}º andar (unid. ${digits})`;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    parking_spaces: parkingSpaces,
+    garage_area_m2: garageAreaM2,
+    garage_size_category: garageSizeCategory,
+    floor,
+    floor_label: floorLabel,
+  };
+}
+
 // =====================================================================
 // PERSISTÊNCIA & RECONCILIAÇÃO SUPABASE
 // =====================================================================
@@ -205,11 +328,50 @@ async function batchUpsertSupabase(supabase, rows, batchSize = 200) {
     dedup.set(`${r.source}__${r.source_property_id}`, r);
   }
   const nowIso = new Date().toISOString();
-  const uniqueRows = Array.from(dedup.values()).map((r) => ({
-    ...r,
-    last_seen_at: nowIso,
-    updated_at: nowIso,
-  }));
+  const uniqueRowsRaw = Array.from(dedup.values()).map((r) => {
+    const gf = extractFloorAndGarageMetadata(
+      r.property_type,
+      r.address,
+      r.title,
+      r.description,
+      r.parking_spaces
+    );
+    return {
+      ...r,
+      parking_spaces: gf.parking_spaces,
+      garage_area_m2: r.garage_area_m2 ?? gf.garage_area_m2,
+      garage_size_category: r.garage_size_category ?? gf.garage_size_category,
+      floor: r.floor ?? gf.floor,
+      floor_label: r.floor_label ?? gf.floor_label,
+      last_seen_at: nowIso,
+      updated_at: nowIso,
+    };
+  });
+
+  // Preserva dados já auditados via Matrícula IA para não sobrescrever em re-sincronizações
+  const protectedIds = new Set();
+  const allSpids = uniqueRowsRaw.map((r) => r.source_property_id).filter(Boolean);
+  for (let i = 0; i < allSpids.length; i += 250) {
+    const { data: analyzed } = await supabase
+      .from('properties')
+      .select('source_property_id')
+      .in('source_property_id', allSpids.slice(i, i + 250))
+      .not('matricula_analyzed_at', 'is', null);
+    if (Array.isArray(analyzed)) {
+      analyzed.forEach((a) => protectedIds.add(String(a.source_property_id)));
+    }
+  }
+
+  const uniqueRows = uniqueRowsRaw.map((r) => {
+    if (!protectedIds.has(String(r.source_property_id))) return r;
+    const copy = { ...r };
+    delete copy.parking_spaces;
+    delete copy.garage_area_m2;
+    delete copy.garage_size_category;
+    delete copy.floor;
+    delete copy.floor_label;
+    return copy;
+  });
 
   let written = 0;
   for (let i = 0; i < uniqueRows.length; i += batchSize) {
