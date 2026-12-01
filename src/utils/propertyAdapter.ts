@@ -179,6 +179,8 @@ export function adaptCatalogItemToProperty(raw: any, index: number = 0): Propert
   return {
     id: raw.id || `prop-${raw.source_property_id || index}`,
     code: `G2-${raw.source_property_id || index}`,
+    sourcePropertyId: raw.source_property_id ? String(raw.source_property_id) : undefined,
+    sourceCode: sourceCode || 'CAIXA',
     title: raw.title || `${category} em ${city}`,
     description: raw.description || `Oportunidade ${sourceBank} em ${city}/${state}. Desconto de ${discount}%.`,
     category,

@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import type { Property } from '../types/auction';
 import { generateScenarios, formatCurrencyBRL } from '../utils/financial';
 import { cleanCaixaAddressForMaps } from '../utils/addressSanitizer';
-import { X, ShieldCheck, Printer, Calculator, Info, ExternalLink, Droplets, Volume2, MapPin, Navigation } from 'lucide-react';
+import { X, ShieldCheck, Printer, Calculator, Info, ExternalLink, Droplets, Volume2, MapPin, Navigation, Heart } from 'lucide-react';
+import { useFavorites } from '../config/favorites';
 
 interface PropertyDetailModalProps {
   property: Property;
@@ -18,6 +19,8 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
   onOpenReport,
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'comparables' | 'legal' | 'geo' | 'scenarios'>('overview');
+  const { isFavorite, toggleFavorite } = useFavorites();
+  const isPropFavorite = isFavorite(property);
   const scenarios = generateScenarios(property);
 
   const addressInfo = cleanCaixaAddressForMaps(
@@ -94,9 +97,24 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
             </div>
           </div>
 
-          <button onClick={onClose} className="text-slate-400 hover:text-white p-2 rounded-xl hover:bg-white/10 transition-colors shrink-0 self-start sm:self-center">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+            <button
+              type="button"
+              onClick={() => toggleFavorite(property)}
+              title={isPropFavorite ? 'Remover dos favoritos' : 'Favoritar imóvel'}
+              className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border transition-all ${
+                isPropFavorite
+                  ? 'bg-rose-500 hover:bg-rose-600 text-white border-rose-400 shadow-sm'
+                  : 'bg-white/10 hover:bg-white/20 text-slate-200 border-white/20'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${isPropFavorite ? 'fill-current' : ''}`} />
+              <span>{isPropFavorite ? 'Favoritado' : 'Favoritar'}</span>
+            </button>
+            <button onClick={onClose} className="text-slate-400 hover:text-white p-2 rounded-xl hover:bg-white/10 transition-colors">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Tab Navigation */}

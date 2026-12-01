@@ -24,6 +24,7 @@ import {
   Columns2,
   FileText,
   Check,
+  Heart,
 } from 'lucide-react';
 
 import {
@@ -61,6 +62,44 @@ import { AiInvestmentReportModal } from './AiInvestmentReportModal';
 import { PropertyMap } from './PropertyMap';
 import { useTenant } from '../config/tenant';
 import { useAuth } from '../config/auth';
+import { useFavorites } from '../config/favorites';
+import { fetchFreshFavoriteProperties, getFavoritePropertyKey } from '../utils/favoritesService';
+
+function sortAndFilterFavoriteItems(
+  items: any[],
+  selectedBank: string,
+  sortBy: string,
+  areaType: 'private_area' | 'total_area' | 'land_area'
+): any[] {
+  const filtered =
+    selectedBank && selectedBank !== 'ALL'
+      ? items.filter((p) => (p.source || 'CAIXA').toUpperCase() === selectedBank.toUpperCase())
+      : items;
+
+  const sorted = [...filtered];
+  sorted.sort((a, b) => {
+    switch (sortBy) {
+      case 'price_asc':
+        return (Number(a.current_minimum_value || a.sale_value || 0) || Infinity) -
+          (Number(b.current_minimum_value || b.sale_value || 0) || Infinity);
+      case 'appraisal_desc':
+        return Number(b.appraisal_value || 0) - Number(a.appraisal_value || 0);
+      case 'area_desc':
+        return Number(b[areaType] || b.private_area || b.total_area || 0) -
+          Number(a[areaType] || a.private_area || a.total_area || 0);
+      case 'neighborhood_asc':
+        return String(a.neighborhood || '').localeCompare(String(b.neighborhood || ''), 'pt-BR');
+      case 'address_asc':
+        return String(a.address || '').localeCompare(String(b.address || ''), 'pt-BR');
+      case 'recent_desc':
+        return String(b._favoriteCreatedAt || '').localeCompare(String(a._favoriteCreatedAt || ''));
+      case 'discount_desc':
+      default:
+        return Number(b.discount_percentage || 0) - Number(a.discount_percentage || 0);
+    }
+  });
+  return sorted;
+}
 
 interface PropertyCatalogPageProps {
   onOpenAdmin?: () => void;
@@ -79,8 +118,18 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
 }) => {
   const { tenant } = useTenant();
   const { user } = useAuth();
+  const {
+    favorites,
+    favoritesCount,
+    isFavorite,
+    toggleFavorite,
+    isCloudSynced: isFavoritesCloudSynced,
+  } = useFavorites();
   const canShowAdminSyncTab = tenant.features.adminSync || Boolean(user?.isManager);
   const [activeTab, setActiveTab] = useState<'catalog' | 'sync'>('catalog');
+  const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
+  const [favoritePropertiesData, setFavoritePropertiesData] = useState<any[]>([]);
+  const [loadingFavorites, setLoadingFavorites] = useState<boolean>(false);
   const [isManualSyncOpen, setIsManualSyncOpen] = useState<boolean>(false);
   const [selectedForAiReport, setSelectedForAiReport] = useState<any[]>([]);
   const [isAiReportModalOpen, setIsAiReportModalOpen] = useState<boolean>(false);
@@ -312,9 +361,47 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     }
   }, [tenant.features.map, viewMode]);
 
+  // Carrega dados atualizados dos favoritos quando o filtro Favoritos estiver ativo
+  useEffect(() => {
+    if (!onlyFavorites) return;
+    let active = true;
+    setLoadingFavorites(true);
+    fetchFreshFavoriteProperties(favorites)
+      .then((rows) => {
+        if (active) setFavoritePropertiesData(rows);
+      })
+      .finally(() => {
+        if (active) setLoadingFavorites(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [onlyFavorites, favorites]);
+
+  const sortedFilteredFavorites = useMemo(() => {
+    const activeFavKeys = new Set(favorites.map((f) => f.property_key));
+    const stillFavorited = favoritePropertiesData.filter((item) =>
+      activeFavKeys.has(getFavoritePropertyKey(item))
+    );
+    return sortAndFilterFavoriteItems(stillFavorited, selectedBank, sortBy, areaType);
+  }, [favoritePropertiesData, favorites, selectedBank, sortBy, areaType]);
+
+  const displayedTotalCount = onlyFavorites ? sortedFilteredFavorites.length : totalCount;
+  const displayedTotalPages = onlyFavorites
+    ? Math.max(1, Math.ceil(sortedFilteredFavorites.length / pageSize))
+    : totalPages;
+  const displayedProperties = useMemo(() => {
+    if (!onlyFavorites) return properties;
+    const safePage = Math.min(page, displayedTotalPages);
+    const start = (safePage - 1) * pageSize;
+    return sortedFilteredFavorites.slice(start, start + pageSize);
+  }, [onlyFavorites, properties, sortedFilteredFavorites, page, pageSize, displayedTotalPages]);
+
+  const effectiveLoading = onlyFavorites ? loadingFavorites : loading;
+
   const adaptedPropertiesForMap = useMemo(
-    () => properties.map((item, idx) => adaptCatalogItemToProperty(item, idx)),
-    [properties]
+    () => displayedProperties.map((item, idx) => adaptCatalogItemToProperty(item, idx)),
+    [displayedProperties]
   );
 
   const activeAdvancedFilterCount = useMemo(() => {
@@ -335,6 +422,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
   }, [sortBy, selectedBank, executeSearch]);
 
   const handleClearFilters = () => {
+    setOnlyFavorites(false);
     setSelectedState('SP');
     setSelectedCity('');
     setSelectedNeighborhood('');
@@ -364,6 +452,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     const targetUf = String(prop?.state || selectedState || 'SP').trim().toUpperCase();
     const targetCity = String(prop?.city || '').trim();
 
+    setOnlyFavorites(false);
     if (targetUf && targetUf !== selectedState) {
       skipNextCityResetRef.current = true;
       setSelectedState(targetUf);
@@ -424,6 +513,24 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('catalog');
+                setOnlyFavorites((prev) => !prev);
+                setPage(1);
+              }}
+              className={`px-3.5 py-2 rounded-2xl text-xs font-black shadow-sm flex items-center gap-1.5 transition-all active:scale-95 border ${
+                onlyFavorites
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600'
+                  : 'bg-white hover:bg-rose-50 text-rose-700 border-rose-200'
+              }`}
+              title="Exibir imóveis favoritados"
+            >
+              <Heart className={`w-3.5 h-3.5 ${onlyFavorites ? 'fill-current' : ''}`} />
+              <span>Favoritos ({favoritesCount})</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setIsAiReportModalOpen(true)}
@@ -522,8 +629,10 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
 
           <div className="grid grid-cols-2 sm:flex sm:items-center gap-4 text-xs bg-white/80 backdrop-blur-sm px-4 py-3 rounded-2xl border border-slate-200/90 shadow-xs shrink-0">
             <div>
-              <span className="text-slate-500 block text-[10px] uppercase font-bold tracking-wide">Encontrados</span>
-              <span className="text-emerald-600 font-black text-sm">{totalCount.toLocaleString()} imóveis</span>
+              <span className="text-slate-500 block text-[10px] uppercase font-bold tracking-wide">
+                {onlyFavorites ? 'Favoritos' : 'Encontrados'}
+              </span>
+              <span className="text-emerald-600 font-black text-sm">{displayedTotalCount.toLocaleString()} imóveis</span>
             </div>
             {summaryStats.totalActiveCount > 0 && (
               <div className="sm:border-l sm:border-slate-200 sm:pl-4">
@@ -602,7 +711,57 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
         </div>
       ) : (
         <>
-      {/* PAINEL DE FILTROS EM 2 NÍVEIS (ENXUTO + AVANÇADO) */}
+      {onlyFavorites ? (
+        <div className="bg-gradient-to-r from-rose-50 via-white to-amber-50/60 border border-rose-200 rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 bg-rose-600 text-white text-[11px] font-black px-3 py-1 rounded-full">
+                <Heart className="w-3.5 h-3.5 fill-current" />
+                <span>Meus Imóveis Favoritos ({favoritesCount})</span>
+              </span>
+              <span
+                className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${
+                  isFavoritesCloudSynced
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {isFavoritesCloudSynced ? '☁️ Sincronizado na sua conta' : '💾 Salvo neste navegador'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 font-medium">
+              Exibindo seus imóveis salvos de todas as UFs com valores atualizados da base.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {displayedProperties.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedForAiReport(displayedProperties.slice(0, 6));
+                  setIsAiReportModalOpen(true);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-1.5 shadow-sm"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Comparar no Relatório IA</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyFavorites(false);
+                setPage(1);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold text-xs"
+            >
+              Ver Todos os Imóveis
+            </button>
+          </div>
+        </div>
+      ) : (
+      /* PAINEL DE FILTROS EM 2 NÍVEIS (ENXUTO + AVANÇADO) */
       <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-xs space-y-4">
         {/* Nível 1: Filtros Principais Sempre Visíveis */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end text-xs">
@@ -980,12 +1139,13 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* BARRA DE RESULTADOS, VIEW MODE (LISTA / MAPA) E ORDENAÇÃO */}
       <div className="flex flex-col md:flex-row items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs text-xs">
         <div className="font-bold text-slate-800">
-          Exibindo {properties.length > 0 ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, totalCount)} de {totalCount.toLocaleString()} imóveis
-          {isMemoryFallback && (
+          Exibindo {displayedProperties.length > 0 ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, displayedTotalCount)} de {displayedTotalCount.toLocaleString()} {onlyFavorites ? 'favoritos' : 'imóveis'}
+          {isMemoryFallback && !onlyFavorites && (
             <span className="text-amber-600 font-normal ml-2">(Base local offline)</span>
           )}
         </div>
@@ -1045,7 +1205,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
       </div>
 
       {/* MAPA INTEGRADO (QUANDO MODO FOR MAP OU SPLIT) */}
-      {tenant.features.map && (viewMode === 'map' || viewMode === 'split') && !loading && adaptedPropertiesForMap.length > 0 && (
+      {tenant.features.map && (viewMode === 'map' || viewMode === 'split') && !effectiveLoading && adaptedPropertiesForMap.length > 0 && (
         <PropertyMap
           properties={adaptedPropertiesForMap}
           selectedProperty={adaptedPropertiesForMap[0]}
@@ -1058,28 +1218,60 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
       )}
 
       {/* LISTA DE CARDS DE IMÓVEIS */}
-      {viewMode !== 'map' && (loading ? (
+      {viewMode !== 'map' && (effectiveLoading ? (
         <div className="py-20 flex flex-col items-center justify-center space-y-3 bg-white rounded-3xl border border-slate-200">
           <RefreshCw className="w-8 h-8 animate-spin" style={{ color: tenant.primaryColor }} />
-          <span className="text-xs font-black text-slate-700">Consultando oportunidades...</span>
+          <span className="text-xs font-black text-slate-700">
+            {onlyFavorites ? 'Atualizando seus favoritos...' : 'Consultando oportunidades...'}
+          </span>
         </div>
-      ) : properties.length === 0 ? (
-        <div className="py-20 flex flex-col items-center justify-center space-y-3 bg-white rounded-3xl border border-slate-200 text-center p-6">
-          <Building2 className="w-12 h-12 text-slate-300 stroke-1" />
-          <h3 className="text-base font-black text-slate-800">Nenhum imóvel encontrado</h3>
-          <p className="text-xs text-slate-500 max-w-md">
-            Nenhum imóvel encontrado com os critérios informados. Tente ajustar o preço, desconto ou cidade selecionada.
-          </p>
-          <button
-            onClick={handleClearFilters}
-            className="mt-2 bg-slate-900 text-white font-bold text-xs px-6 py-3 rounded-2xl"
-          >
-            Limpar Filtros e Ver Todos
-          </button>
-        </div>
+      ) : displayedProperties.length === 0 ? (
+        onlyFavorites ? (
+          <div className="py-20 flex flex-col items-center justify-center space-y-3 bg-white rounded-3xl border border-rose-200/80 text-center p-6">
+            <Heart className="w-12 h-12 text-rose-300 stroke-1" />
+            <h3 className="text-base font-black text-slate-800">
+              {favoritesCount === 0
+                ? 'Você ainda não favoritou nenhum imóvel'
+                : 'Nenhum favorito para o banco selecionado'}
+            </h3>
+            <p className="text-xs text-slate-500 max-w-md">
+              {favoritesCount === 0
+                ? 'Clique no ícone de coração nos cards do catálogo ou na Ficha 360° para salvar seus imóveis de interesse.'
+                : 'Altere o filtro de banco acima para "Todos" ou volte ao catálogo completo.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                if (favoritesCount > 0 && selectedBank !== 'ALL') {
+                  setSelectedBank('ALL');
+                } else {
+                  setOnlyFavorites(false);
+                }
+              }}
+              className="mt-2 bg-slate-900 text-white font-bold text-xs px-6 py-3 rounded-2xl"
+            >
+              {favoritesCount > 0 && selectedBank !== 'ALL' ? 'Mostrar Todos os Bancos' : 'Voltar ao Catálogo'}
+            </button>
+          </div>
+        ) : (
+          <div className="py-20 flex flex-col items-center justify-center space-y-3 bg-white rounded-3xl border border-slate-200 text-center p-6">
+            <Building2 className="w-12 h-12 text-slate-300 stroke-1" />
+            <h3 className="text-base font-black text-slate-800">Nenhum imóvel encontrado</h3>
+            <p className="text-xs text-slate-500 max-w-md">
+              Nenhum imóvel encontrado com os critérios informados. Tente ajustar o preço, desconto ou cidade selecionada.
+            </p>
+            <button
+              onClick={handleClearFilters}
+              className="mt-2 bg-slate-900 text-white font-bold text-xs px-6 py-3 rounded-2xl"
+            >
+              Limpar Filtros e Ver Todos
+            </button>
+          </div>
+        )
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {properties.map((prop, index) => {
+          {displayedProperties.map((prop, index) => {
+            const propIsFav = isFavorite(prop);
             const hasPrivArea = prop.private_area !== null && prop.private_area > 0;
             const hasTotalArea = prop.total_area !== null && prop.total_area > 0;
             const areaDisplay = hasPrivArea 
@@ -1180,6 +1372,30 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                     <div className="absolute bottom-2 right-2 bg-slate-900/85 text-orange-400 text-[10px] font-mono font-bold px-2 py-0.5 rounded-lg backdrop-blur-xs border border-slate-700/50">
                       ID: {formatStandardPropertyId(prop.source, prop.source_property_id || prop.id, prop)}
                     </div>
+
+                    {/* Botão Favoritar */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleFavorite(prop);
+                      }}
+                      title={propIsFav ? 'Remover dos favoritos' : 'Salvar nos favoritos'}
+                      aria-label={propIsFav ? 'Remover dos favoritos' : 'Favoritar imóvel'}
+                      className={`absolute top-3 right-3 z-10 w-9 h-9 rounded-full flex items-center justify-center transition-all active:scale-90 ${
+                        propIsFav
+                          ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-lg ring-2 ring-white/80'
+                          : 'bg-slate-900/65 hover:bg-slate-900/85 text-white border border-white/25 backdrop-blur-xs'
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 ${propIsFav ? 'fill-current' : ''}`} />
+                    </button>
+
+                    {prop._isInactiveFavorite && (
+                      <div className="absolute bottom-2 left-2 bg-amber-500/95 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-lg shadow-sm">
+                        Possivelmente encerrado
+                      </div>
+                    )}
                   </div>
 
                   {(() => {
@@ -1538,11 +1754,11 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
       ))}
 
       {/* CONTROLES DE PAGINAÇÃO */}
-      {viewMode !== 'map' && totalPages > 1 && (
+      {viewMode !== 'map' && displayedTotalPages > 1 && (
         <div className="flex items-center justify-between bg-white p-4 rounded-2xl border border-slate-200 shadow-sm text-xs font-bold">
           <button
-            onClick={() => executeSearch(page - 1)}
-            disabled={page === 1 || loading}
+            onClick={() => (onlyFavorites ? setPage(Math.max(1, page - 1)) : executeSearch(page - 1))}
+            disabled={page === 1 || effectiveLoading}
             className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl disabled:opacity-40 flex items-center space-x-1"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -1553,12 +1769,12 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
             <span>Página</span>
             <span className="font-black text-orange-600">{page}</span>
             <span>de</span>
-            <span className="font-black text-slate-900">{totalPages}</span>
+            <span className="font-black text-slate-900">{displayedTotalPages}</span>
           </div>
 
           <button
-            onClick={() => executeSearch(page + 1)}
-            disabled={page >= totalPages || loading}
+            onClick={() => (onlyFavorites ? setPage(Math.min(displayedTotalPages, page + 1)) : executeSearch(page + 1))}
+            disabled={page >= displayedTotalPages || effectiveLoading}
             className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl disabled:opacity-40 flex items-center space-x-1"
           >
             <span>Próxima</span>
@@ -1584,12 +1800,27 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 </h2>
               </div>
 
-              <button
-                onClick={() => setSelectedDetailProperty(null)}
-                className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleFavorite(selectedDetailProperty)}
+                  title={isFavorite(selectedDetailProperty) ? 'Remover dos favoritos' : 'Favoritar imóvel'}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 border transition-all ${
+                    isFavorite(selectedDetailProperty)
+                      ? 'bg-rose-500 hover:bg-rose-600 text-white border-rose-400 shadow-sm'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                  }`}
+                >
+                  <Heart className={`w-3.5 h-3.5 ${isFavorite(selectedDetailProperty) ? 'fill-current' : ''}`} />
+                  <span>{isFavorite(selectedDetailProperty) ? 'Favoritado' : 'Favoritar'}</span>
+                </button>
+                <button
+                  onClick={() => setSelectedDetailProperty(null)}
+                  className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="p-6 overflow-y-auto space-y-6 text-xs font-sans">

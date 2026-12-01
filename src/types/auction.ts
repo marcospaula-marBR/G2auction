@@ -28,6 +28,8 @@ export interface NewsItem {
 export interface Property {
   id: string;
   code: string;
+  sourcePropertyId?: string;
+  sourceCode?: string;
   title: string;
   description: string;
   category: 'Apartamento' | 'Casa' | 'Terreno' | 'Comercial' | 'Galpão';

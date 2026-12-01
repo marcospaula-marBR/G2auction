@@ -23,7 +23,7 @@ export const supabase = isSupabaseConfigured
     })
   : null;
 
-const CATALOG_LEAN_COLUMNS = [
+export const CATALOG_LEAN_COLUMNS = [
   'id',
   'source',
   'source_property_id',
