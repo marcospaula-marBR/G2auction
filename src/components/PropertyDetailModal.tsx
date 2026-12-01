@@ -4,6 +4,7 @@ import { generateScenarios, formatCurrencyBRL } from '../utils/financial';
 import { cleanCaixaAddressForMaps } from '../utils/addressSanitizer';
 import { X, ShieldCheck, Printer, Calculator, Info, ExternalLink, Droplets, Volume2, MapPin, Navigation, Heart } from 'lucide-react';
 import { useFavorites } from '../config/favorites';
+import { LocationIntelligencePanel } from './LocationIntelligenceModal';
 
 interface PropertyDetailModalProps {
   property: Property;
@@ -452,6 +453,8 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              <LocationIntelligencePanel property={property} />
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 

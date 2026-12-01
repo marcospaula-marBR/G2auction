@@ -62,6 +62,20 @@ export interface AiFloorAnalysis {
   details: string;
 }
 
+export interface AiPropertyLocationIntelligence {
+  liquidityRating: 'ALTA' | 'MEDIA' | 'BAIXA' | string;
+  avgSaleTimeLabel: string;
+  reputationSummary: string;
+  floodRiskLevel: 'BAIXO' | 'MODERADO' | 'ALTO' | 'CRITICO' | string;
+  floodSummary: string;
+  powerOutageRiskLevel: 'BAIXO' | 'MODERADO' | 'ALTO' | string;
+  powerOutageSummary: string;
+  safetyLevel: 'ALTA' | 'MEDIA' | 'BAIXA' | string;
+  safetyScore0to10: number | null;
+  safetySummary: string;
+  urbanInfrastructureSummary: string;
+}
+
 export interface AiPropertyAnalysis {
   propertyId: string;
   source: string;
@@ -95,6 +109,7 @@ export interface AiPropertyAnalysis {
   biddingStrategy: string;
   garageAnalysis?: AiGarageAnalysis;
   floorAnalysis?: AiFloorAnalysis;
+  locationIntelligence?: AiPropertyLocationIntelligence;
   financial: AiPropertyFinancialBlock;
   bankAppraisalFinancial: AiPropertyFinancialBlock;
   comparables: {

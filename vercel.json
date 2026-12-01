@@ -11,6 +11,9 @@
     },
     "api/analyze-matricula.js": {
       "maxDuration": 60
+    },
+    "api/location-intelligence.js": {
+      "maxDuration": 60
     }
   },
   "headers": [

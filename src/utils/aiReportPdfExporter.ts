@@ -183,6 +183,14 @@ export function openAiInvestmentReportPdf(report: AiInvestmentReport, tenant: Te
               </div>`
             : ''
         }
+        ${
+          p.locationIntelligence
+            ? `<div style="margin-top:6px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:7px 9px;font-size:10px;">
+                <strong>Liquidez (${escapeHtml(p.locationIntelligence.liquidityRating)}) · Prazo médio venda: ${escapeHtml(p.locationIntelligence.avgSaleTimeLabel)}</strong> · Segurança: ${escapeHtml(p.locationIntelligence.safetyLevel)}${typeof p.locationIntelligence.safetyScore0to10 === 'number' ? ` (${p.locationIntelligence.safetyScore0to10.toFixed(1)}/10)` : ''} · Enchentes: ${escapeHtml(p.locationIntelligence.floodRiskLevel)} · Falta de energia: ${escapeHtml(p.locationIntelligence.powerOutageRiskLevel)}<br/>
+                <strong>Avaliação &amp; Entorno:</strong> ${escapeHtml(p.locationIntelligence.reputationSummary)} | ${escapeHtml(p.locationIntelligence.urbanInfrastructureSummary)}
+              </div>`
+            : ''
+        }
         <div style="margin-top:6px;">
           <strong>Checklist Pré-Lance:</strong> ${p.legalDiligenceChecklist.map((c) => escapeHtml(c)).join(' · ')}
         </div>

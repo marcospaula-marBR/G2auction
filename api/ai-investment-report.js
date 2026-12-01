@@ -755,6 +755,13 @@ USE A FERRAMENTA DE BUSCA (Google Search) para pesquisar em tempo real:
 4. GARAGEM E ANDAR: Para cada imóvel, pesquise o condomínio/endereço/unidade na web e combine com os metadados/descrição/matrícula fornecidos para indicar com clareza:
    - Se HÁ GARAGEM ("SIM" | "NAO" | "NAO_CONFIRMADO"), quantas vagas, o TAMANHO/PORTE (ex: PEQUENA <11m², MEDIA 11-15m², GRANDE 15-22m², DUPLA_OU_MAIS ou NAO_INFORMADA) e tipo (coberta, descoberta, demarcada, rotativa).
    - Em QUAL ANDAR/PAVIMENTO o imóvel fica (0 para Térreo, número inteiro para andares, 99 para Cobertura, ou null se casa/terreno/não aplicável), indicando se o condomínio costuma ter elevador e como o andar impacta a liquidez na revenda/locação.
+5. INTELIGÊNCIA DE LOCALIZAÇÃO, LIQUIDEZ & RISCOS PÚBLICOS: Para cada imóvel, pesquise dados públicos e notícias recentes sobre a cidade, bairro e condomínio:
+   - Liquidez e prazo médio de venda em meses/dias ("ALTA" | "MEDIA" | "BAIXA", ex: "3 a 5 meses").
+   - Avaliações/reputação pública de moradores sobre o condomínio/bairro.
+   - Notícias/histórico de ENCHENTES ou alagamentos na região ("BAIXO" | "MODERADO" | "ALTO" | "CRITICO").
+   - Notícias/histórico de FALTA DE ENERGIA / apagões e nome da concessionária local ("BAIXO" | "MODERADO" | "ALTO").
+   - Índice de SEGURANÇA pública ("ALTA" | "MEDIA" | "BAIXA" e nota de 0 a 10).
+   - Infraestrutura pública e urbana próxima: comércio/serviços, transporte público (metrô/trem/ônibus), escolas/faculdades e hospitais/saúde.
 
 PARÂMETROS DA OPERAÇÃO:
 - Estratégia principal: ${strategy} (FLIPPING = revenda rápida, RENTAL = renda/aluguel, LIVING = moradia/patrimônio)
@@ -824,6 +831,19 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
         "floorLabel": "4º andar",
         "confidence": "MATRICULA_IA | CONFIRMADO | ESTIMADO_UNIDADE | PESQUISA_WEB | NAO_INFORMADO",
         "details": "Explicação objetiva do pavimento, elevador (se encontrado na web) e impacto na liquidez"
+      },
+      "locationIntelligence": {
+        "liquidityRating": "ALTA | MEDIA | BAIXA",
+        "avgSaleTimeLabel": "3 a 5 meses",
+        "reputationSummary": "Opinião geral e reputação do bairro/condomínio",
+        "floodRiskLevel": "BAIXO | MODERADO | ALTO | CRITICO",
+        "floodSummary": "Histórico/notícias de enchentes na região",
+        "powerOutageRiskLevel": "BAIXO | MODERADO | ALTO",
+        "powerOutageSummary": "Histórico/notícias de falta de energia e concessionária",
+        "safetyLevel": "ALTA | MEDIA | BAIXA",
+        "safetyScore0to10": 7.0,
+        "safetySummary": "Índice/panorama de segurança pública na região",
+        "urbanInfrastructureSummary": "Resumo de comércio, transporte público, escolas e hospitais próximos"
       }
     }
   ]
@@ -1027,6 +1047,19 @@ function buildDeterministicFallbackReport({
           ep.garageFloor.floorLabel
             ? `Pavimento identificado: ${ep.garageFloor.floorLabel}. Verifique presença de elevador e incidência solar.`
             : 'Andar não informado na descrição resumida do banco; confira na matrícula PDF ou ficha do condomínio.',
+      },
+      locationIntelligence: {
+        liquidityRating: ep.comparables.cityActiveCount >= 20 ? 'ALTA' : ep.comparables.cityActiveCount >= 5 ? 'MEDIA' : 'BAIXA',
+        avgSaleTimeLabel: ep.comparables.cityActiveCount >= 20 ? '3 a 6 meses (estimativa base)' : '4 a 8 meses (estimativa base)',
+        reputationSummary: 'Use o Raio-X Local IA no card ou configure GEMINI_API_KEY para buscar avaliações de moradores.',
+        floodRiskLevel: 'MODERADO',
+        floodSummary: 'Histórico de alagamentos não auditado sem chave Gemini.',
+        powerOutageRiskLevel: 'MODERADO',
+        powerOutageSummary: 'Histórico de energia não auditado sem chave Gemini.',
+        safetyLevel: 'MEDIA',
+        safetyScore0to10: null,
+        safetySummary: 'Índice de segurança não auditado sem chave Gemini.',
+        urbanInfrastructureSummary: `Base G2Auction conta com ${ep.comparables.neighborhoodActiveCount} oferta(s) no bairro; confira comércio, transporte e escolas no Raio-X Local.`,
       },
     };
   });
@@ -1321,6 +1354,19 @@ export default async function handler(req, res) {
                   : 'Andar não informado na ficha oficial; valide na matrícula PDF.'),
             };
           })(),
+          locationIntelligence: aiAssess.locationIntelligence || {
+            liquidityRating: ep.comparables.cityActiveCount >= 20 ? 'ALTA' : ep.comparables.cityActiveCount >= 5 ? 'MEDIA' : 'BAIXA',
+            avgSaleTimeLabel: `${holdingMonths} meses (horizonte base)`,
+            reputationSummary: 'Reputação do condomínio/bairro não retornada nesta chamada.',
+            floodRiskLevel: 'MODERADO',
+            floodSummary: 'Validar histórico de enchentes no Raio-X Local IA.',
+            powerOutageRiskLevel: 'MODERADO',
+            powerOutageSummary: 'Validar histórico da concessionária local.',
+            safetyLevel: 'MEDIA',
+            safetyScore0to10: null,
+            safetySummary: 'Validar índice de segurança no Raio-X Local IA.',
+            urbanInfrastructureSummary: 'Conferir comércio, transporte público, escolas e hospitais no entorno.',
+          },
           financial: marketAdjustedFinancial,
           bankAppraisalFinancial: ep.financial,
           comparables: ep.comparables,

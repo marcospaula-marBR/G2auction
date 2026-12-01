@@ -72,6 +72,10 @@ export default defineConfig(({ mode }) => {
           const handler = await loadApiHandler('./api/analyze-matricula.js');
           return handler(req, attachExpressLikeHelpers(res));
         });
+        server.middlewares.use('/api/location-intelligence', async (req, res) => {
+          const handler = await loadApiHandler('./api/location-intelligence.js');
+          return handler(req, attachExpressLikeHelpers(res));
+        });
         server.middlewares.use('/api/bcb-rates', async (req, res) => {
           const handler = await loadApiHandler('./api/bcb-rates.js');
           return handler(req, attachExpressLikeHelpers(res));

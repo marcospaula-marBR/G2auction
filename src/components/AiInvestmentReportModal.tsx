@@ -841,7 +841,7 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-black text-sky-900 text-[10px] uppercase flex items-center gap-1">
                                   <Car className="w-3.5 h-3.5 text-sky-600" />
-                                  <span>Garagem & Porte (Pesquisa IA)</span>
+                                  <span>Garagem &amp; Porte (Pesquisa IA)</span>
                                 </span>
                                 <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-white border border-sky-200 text-sky-800">
                                   {p.garageAnalysis.source}
@@ -873,7 +873,7 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-black text-violet-900 text-[10px] uppercase flex items-center gap-1">
                                   <Layers className="w-3.5 h-3.5 text-violet-600" />
-                                  <span>Andar & Pavimento (Pesquisa IA)</span>
+                                  <span>Andar &amp; Pavimento (Pesquisa IA)</span>
                                 </span>
                                 <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-white border border-violet-200 text-violet-800">
                                   {p.floorAnalysis.confidence}
@@ -885,6 +885,52 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                               <p className="text-[11px] text-violet-950 leading-snug">{p.floorAnalysis.details}</p>
                             </div>
                           )}
+                        </div>
+                      )}
+
+                      {p.locationIntelligence && (
+                        <div className="bg-emerald-50/50 border border-emerald-200/90 rounded-2xl p-3.5 space-y-2 text-[11px]">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-black text-emerald-950 text-[10px] uppercase flex items-center gap-1">
+                              <Globe className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Raio-X do Local, Liquidez &amp; Riscos Públicos (Pesquisa IA)</span>
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800">
+                                Liquidez {p.locationIntelligence.liquidityRating} · Venda: {p.locationIntelligence.avgSaleTimeLabel}
+                              </span>
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-800">
+                                Segurança: {p.locationIntelligence.safetyLevel}
+                                {typeof p.locationIntelligence.safetyScore0to10 === 'number'
+                                  ? ` (${p.locationIntelligence.safetyScore0to10.toFixed(1)}/10)`
+                                  : ''}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-slate-700">
+                            <div className="bg-white/90 rounded-xl p-2 border border-slate-200">
+                              <strong className="text-sky-900 block text-[10px] uppercase">
+                                Enchentes: {p.locationIntelligence.floodRiskLevel}
+                              </strong>
+                              <span>{p.locationIntelligence.floodSummary}</span>
+                            </div>
+                            <div className="bg-white/90 rounded-xl p-2 border border-slate-200">
+                              <strong className="text-amber-900 block text-[10px] uppercase">
+                                Energia: {p.locationIntelligence.powerOutageRiskLevel}
+                              </strong>
+                              <span>{p.locationIntelligence.powerOutageSummary}</span>
+                            </div>
+                            <div className="bg-white/90 rounded-xl p-2 border border-slate-200">
+                              <strong className="text-emerald-900 block text-[10px] uppercase">
+                                Segurança &amp; Avaliações
+                              </strong>
+                              <span>{p.locationIntelligence.safetySummary} · {p.locationIntelligence.reputationSummary}</span>
+                            </div>
+                          </div>
+                          <p className="text-slate-700 leading-snug">
+                            <strong className="text-slate-900">Comércio, Transporte &amp; Escolas:</strong>{' '}
+                            {p.locationIntelligence.urbanInfrastructureSummary}
+                          </p>
                         </div>
                       )}
 

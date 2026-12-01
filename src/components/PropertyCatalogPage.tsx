@@ -27,6 +27,7 @@ import {
   Heart,
   Car,
   Layers,
+  Globe,
 } from 'lucide-react';
 
 import {
@@ -65,6 +66,7 @@ import { FinanciamentoCaixaModal } from './FinanciamentoCaixaModal';
 import { BancosAdminPage } from './BancosAdminPage';
 import { ManualSyncModal } from './ManualSyncModal';
 import { AiInvestmentReportModal } from './AiInvestmentReportModal';
+import { LocationIntelligenceModal } from './LocationIntelligenceModal';
 import { PropertyMap } from './PropertyMap';
 import { useTenant } from '../config/tenant';
 import { useAuth } from '../config/auth';
@@ -227,6 +229,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
 
   // Modal de Análise de Edital via G2 AI
   const [selectedEditalProperty, setSelectedEditalProperty] = useState<any | null>(null);
+
+  // Modal de Raio-X Local IA (Liquidez, Enchentes, Energia, Segurança e Infraestrutura)
+  const [selectedLocationProperty, setSelectedLocationProperty] = useState<any | null>(null);
 
   // Modal do Simulador de Financiamento CAIXA
   const [selectedFinancingProperty, setSelectedFinancingProperty] = useState<any | null>(null);
@@ -2029,6 +2034,16 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                             <ExternalLink className="w-2.5 h-2.5" />
                           </a>
                         </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLocationProperty(prop)}
+                          title="Pesquisar com IA liquidez, prazo médio de venda, avaliações do local, histórico de enchentes, falta de energia, segurança, comércio, transporte e escolas"
+                          className="w-full py-1.5 px-2.5 rounded-xl bg-emerald-50/80 hover:bg-emerald-100 text-emerald-900 border border-emerald-200/90 font-bold text-[10px] flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <Globe className="w-3 h-3 text-emerald-600 shrink-0" />
+                          <span>Raio-X Local IA · Liquidez, Enchentes, Energia &amp; Segurança</span>
+                        </button>
                       </div>
                     );
                   })()}
@@ -2548,6 +2563,15 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 )}
 
                 <button
+                  type="button"
+                  onClick={() => setSelectedLocationProperty(selectedDetailProperty)}
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs px-5 py-3 rounded-2xl transition-colors flex items-center space-x-1.5 shadow-md"
+                >
+                  <Globe className="w-4 h-4 text-emerald-100" />
+                  <span>Raio-X Local &amp; Riscos (IA)</span>
+                </button>
+
+                <button
                   onClick={() => setSelectedEditalProperty(selectedDetailProperty)}
                   className="text-white font-bold text-xs px-5 py-3 rounded-2xl transition-opacity hover:opacity-95 flex items-center space-x-1.5 shadow-md"
                   style={{ backgroundColor: tenant.primaryColor }}
@@ -2674,6 +2698,12 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           )
         }
         onClearSelection={() => setSelectedForAiReport([])}
+      />
+
+      {/* Modal de Raio-X Local IA (Liquidez, Enchentes, Energia, Segurança e Infraestrutura) */}
+      <LocationIntelligenceModal
+        property={selectedLocationProperty}
+        onClose={() => setSelectedLocationProperty(null)}
       />
 
       {/* Modal de Sincronização Manual Sob Demanda */}
