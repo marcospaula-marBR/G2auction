@@ -311,32 +311,80 @@ async function fetchInternalComparables(supabase, prop) {
 // =====================================================================
 // 4. DEEP LINKS PARA PORTAIS & MOTOR FINANCEIRO DETERMINÍSTICO
 // =====================================================================
-function buildPortalDeepLinks(prop) {
-  const uf = String(prop.state || 'sp').trim().toLowerCase();
-  const citySlug = slugifyPortal(prop.city || 'sao-paulo');
-  const neighSlug = slugifyPortal(prop.neighborhood || '');
-  const rawType = stripAccents(prop.property_type || '');
-  const zapType = rawType.includes('casa')
-    ? 'casas'
-    : rawType.includes('terreno')
-    ? 'terrenos-lotes-comerciais'
-    : rawType.includes('comercial') || rawType.includes('sala') || rawType.includes('loja')
-    ? 'imoveis-comerciais'
-    : 'apartamentos';
+function sanitizePortalNeighborhood(raw) {
+  let clean = String(raw || '').trim();
+  if (!clean || clean.toLowerCase() === 'n/i') return '';
+  clean = clean.replace(/\([^)]*\)/g, ' ').replace(/\.+/g, ' ');
+  clean = clean.replace(
+    /^\s*(?:loteamento|lot\.?|conjunto\s+habitacional|conj\.?\s+hab\.?|n[uú]cleo\s+habitacional|nuc\.?\s+hab\.?)\s+/i,
+    ''
+  );
+  clean = clean
+    .replace(/\b(?:jdm?|jd)\b/gi, 'Jardim')
+    .replace(/\bvl\b/gi, 'Vila')
+    .replace(/\bpq\b/gi, 'Parque')
+    .replace(/\bres\b/gi, 'Residencial')
+    .replace(/\bsto\b/gi, 'Santo')
+    .replace(/\bsta\b/gi, 'Santa')
+    .replace(/\bch\b/gi, 'Chácara');
+  return clean.replace(/\s+/g, ' ').trim();
+}
 
-  const zapLocation = neighSlug ? `${uf}+${citySlug}++${neighSlug}` : `${uf}+${citySlug}`;
-  const zapUrl = `https://www.zapimoveis.com.br/venda/${zapType}/${zapLocation}/`;
-  const vivaRealUrl = neighSlug
-    ? `https://www.vivareal.com.br/venda/${uf}/${citySlug}/${neighSlug}/`
+export function buildPortalDeepLinks(prop) {
+  const uf = String(prop?.state || 'sp').trim().toLowerCase().slice(0, 2) || 'sp';
+  const city = String(prop?.city || 'São Paulo').trim();
+  const citySlug = slugifyPortal(city || 'sao-paulo') || 'sao-paulo';
+  const cleanNeighborhood = sanitizePortalNeighborhood(prop?.neighborhood || '');
+  const rawType = stripAccents(prop?.property_type || prop?.propertyType || '');
+
+  const zapType =
+    rawType.includes('casa') || rawType.includes('sobrado')
+      ? 'casas'
+      : rawType.includes('terreno') || rawType.includes('lote')
+      ? 'imoveis'
+      : rawType.includes('comercial') || rawType.includes('sala') || rawType.includes('loja') || rawType.includes('galpao')
+      ? 'imoveis-comerciais'
+      : rawType.includes('apart') || rawType.includes('apto') || rawType.includes('flat') || rawType.includes('studio') || rawType.includes('kitnet')
+      ? 'apartamentos'
+      : 'imoveis';
+
+  const vivaType =
+    rawType.includes('casa') || rawType.includes('sobrado')
+      ? 'casa_residencial'
+      : rawType.includes('terreno') || rawType.includes('lote')
+      ? 'lote-terreno_residencial'
+      : rawType.includes('apart') || rawType.includes('apto') || rawType.includes('flat') || rawType.includes('studio') || rawType.includes('kitnet')
+      ? 'apartamento_residencial'
+      : '';
+
+  const zapUrl = `https://www.zapimoveis.com.br/venda/${zapType}/${uf}+${citySlug}/`;
+  const vivaRealUrl = vivaType
+    ? `https://www.vivareal.com.br/venda/${uf}/${citySlug}/${vivaType}/`
     : `https://www.vivareal.com.br/venda/${uf}/${citySlug}/`;
   const quintoAndarUrl = `https://www.quintoandar.com.br/comprar/imovel/${citySlug}-${uf}`;
   const olxUrl = `https://www.olx.com.br/imoveis/venda/estado-${uf}?q=${encodeURIComponent(
-    [prop.neighborhood, prop.city].filter(Boolean).join(' ')
+    [cleanNeighborhood, city].filter(Boolean).join(' ')
   )}`;
-  const mapsQuery = [prop.address, prop.neighborhood, prop.city, prop.state, 'Brasil'].filter(Boolean).join(', ');
+
+  const typeWord = rawType.includes('casa')
+    ? 'casa'
+    : rawType.includes('terreno') || rawType.includes('lote')
+    ? 'terreno'
+    : rawType.includes('comercial') || rawType.includes('sala') || rawType.includes('loja')
+    ? 'comercial'
+    : 'apartamento';
+  const neighborhoodSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(
+    ['(site:zapimoveis.com.br OR site:vivareal.com.br)', 'venda', typeWord, cleanNeighborhood, city, uf.toUpperCase()]
+      .filter(Boolean)
+      .join(' ')
+  )}`;
+
+  const mapsQuery = [prop?.address, cleanNeighborhood || prop?.neighborhood, city, prop?.state, 'Brasil']
+    .filter(Boolean)
+    .join(', ');
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}`;
 
-  return { zapUrl, vivaRealUrl, quintoAndarUrl, olxUrl, mapsUrl };
+  return { zapUrl, vivaRealUrl, quintoAndarUrl, olxUrl, neighborhoodSearchUrl, mapsUrl };
 }
 
 function normalizeAreaM2(prop) {

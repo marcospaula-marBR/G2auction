@@ -70,6 +70,7 @@ import { useTenant } from '../config/tenant';
 import { useAuth } from '../config/auth';
 import { useFavorites } from '../config/favorites';
 import { fetchFreshFavoriteProperties, getFavoritePropertyKey } from '../utils/favoritesService';
+import { buildPropertyPortalLinks } from '../utils/portalLinksHelper';
 
 function sortAndFilterFavoriteItems(
   items: any[],
@@ -1914,9 +1915,10 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                     )}
                   </div>
 
-                  {/* Barra compacta de ações secundárias */}
+                  {/* Barra compacta de ações secundárias + Ofertas Online */}
                   {(() => {
                     const mapsInfo = cleanCaixaAddressForMaps(prop.address, prop.city, prop.state);
+                    const portalLinks = buildPropertyPortalLinks(prop);
                     const bankUrl =
                       prop.source_url ||
                       (isCaixa
@@ -1928,46 +1930,105 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                         : 'https://www.santanderimoveis.com.br');
 
                     return (
-                      <div className="grid grid-cols-4 gap-1.5 text-[10px] font-bold">
-                        <a
-                          href={bankUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={`Abrir no portal ${prop.source || 'CAIXA'}`}
-                          className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5 text-slate-600" />
-                          <span>Banco</span>
-                        </a>
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-4 gap-1.5 text-[10px] font-bold">
+                          <a
+                            href={bankUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Abrir no portal ${prop.source || 'CAIXA'}`}
+                            className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 text-slate-600" />
+                            <span>Banco</span>
+                          </a>
 
-                        <a
-                          href={mapsInfo.googleMapsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Abrir Google Maps & Street View"
-                          className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
-                        >
-                          <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Mapa 360°</span>
-                        </a>
+                          <a
+                            href={mapsInfo.googleMapsUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Abrir Google Maps & Street View"
+                            className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
+                          >
+                            <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Mapa 360°</span>
+                          </a>
 
-                        <button
-                          onClick={() => setSelectedFinancingProperty(prop)}
-                          title="Simular Financiamento"
-                          className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
-                        >
-                          <Calculator className="w-3.5 h-3.5 text-blue-600" />
-                          <span>Financiar</span>
-                        </button>
+                          <button
+                            onClick={() => setSelectedFinancingProperty(prop)}
+                            title="Simular Financiamento"
+                            className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
+                          >
+                            <Calculator className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Financiar</span>
+                          </button>
 
-                        <button
-                          onClick={() => setSelectedEditalProperty(prop)}
-                          title="Abrir e analisar Matrícula PDF / Edital com IA (Garagem e Andar)"
-                          className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" style={{ color: tenant.primaryColor }} />
-                          <span>Matrícula/IA</span>
-                        </button>
+                          <button
+                            onClick={() => setSelectedEditalProperty(prop)}
+                            title="Abrir e analisar Matrícula PDF / Edital com IA (Garagem e Andar)"
+                            className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 px-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" style={{ color: tenant.primaryColor }} />
+                            <span>Matrícula/IA</span>
+                          </button>
+                        </div>
+
+                        {/* Ofertas Online na Região */}
+                        <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-1">
+                          <span className="text-[9px] font-black uppercase text-slate-400 mr-0.5">
+                            Ofertas:
+                          </span>
+                          <a
+                            href={portalLinks.zapUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Ver ofertas equivalentes no ZAP Imóveis (${prop.city}/${prop.state})`}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 inline-flex items-center gap-0.5"
+                          >
+                            <span>ZAP</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                          <a
+                            href={portalLinks.vivaRealUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Ver ofertas equivalentes no VivaReal (${prop.city}/${prop.state})`}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 inline-flex items-center gap-0.5"
+                          >
+                            <span>VivaReal</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                          <a
+                            href={portalLinks.quintoAndarUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Ver ofertas no QuintoAndar (${prop.city}/${prop.state})`}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 inline-flex items-center gap-0.5"
+                          >
+                            <span>5ºAndar</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                          <a
+                            href={portalLinks.olxUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Ver anúncios na OLX Imóveis (${prop.neighborhood || prop.city})`}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 inline-flex items-center gap-0.5"
+                          >
+                            <span>OLX</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                          <a
+                            href={portalLinks.neighborhoodSearchUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Buscar anúncios do ZAP Imóveis e VivaReal exatamente neste bairro/condomínio"
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 inline-flex items-center gap-0.5"
+                          >
+                            <span>No Bairro</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        </div>
                       </div>
                     );
                   })()}
@@ -2360,39 +2421,95 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 </div>
               )}
 
-              {/* Botões de Localização no Google Maps & Waze */}
+              {/* Botões de Localização no Google Maps & Waze + Ofertas Online */}
               {(() => {
                 const mapsInfo = cleanCaixaAddressForMaps(
                   selectedDetailProperty.address,
                   selectedDetailProperty.city,
                   selectedDetailProperty.state
                 );
+                const detailPortalLinks = buildPropertyPortalLinks(selectedDetailProperty);
                 return (
-                  <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl space-y-3">
-                    <div className="flex items-center space-x-2 text-emerald-900 font-bold text-xs">
-                      <MapPin className="w-4 h-4 text-emerald-600" />
-                      <span>LOCALIZAÇÃO E NAVEGAÇÃO 360° (GOOGLE MAPS & WAZE)</span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <a
-                        href={mapsInfo.googleMapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-3 rounded-xl transition-colors flex items-center justify-center space-x-2 text-center shadow-xs"
-                      >
-                        <MapPin className="w-4 h-4" />
-                        <span>Ver no Google Maps</span>
-                      </a>
+                  <div className="space-y-3">
+                    <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl space-y-3">
+                      <div className="flex items-center space-x-2 text-emerald-900 font-bold text-xs">
+                        <MapPin className="w-4 h-4 text-emerald-600" />
+                        <span>LOCALIZAÇÃO E NAVEGAÇÃO 360° (GOOGLE MAPS & WAZE)</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <a
+                          href={mapsInfo.googleMapsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-3 rounded-xl transition-colors flex items-center justify-center space-x-2 text-center shadow-xs"
+                        >
+                          <MapPin className="w-4 h-4" />
+                          <span>Ver no Google Maps</span>
+                        </a>
 
-                      <a
-                        href={mapsInfo.wazeUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="bg-sky-500 hover:bg-sky-600 text-white font-bold text-xs px-4 py-3 rounded-xl transition-colors flex items-center justify-center space-x-2 text-center shadow-xs"
-                      >
-                        <ExternalLink className="w-4 h-4 text-white" />
-                        <span>Navegar via Waze</span>
-                      </a>
+                        <a
+                          href={mapsInfo.wazeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bg-sky-500 hover:bg-sky-600 text-white font-bold text-xs px-4 py-3 rounded-xl transition-colors flex items-center justify-center space-x-2 text-center shadow-xs"
+                        >
+                          <ExternalLink className="w-4 h-4 text-white" />
+                          <span>Navegar via Waze</span>
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="bg-sky-50/70 border border-sky-200 p-4 rounded-2xl space-y-2.5">
+                      <span className="text-sky-900 font-black text-[10px] uppercase block">
+                        OFERTAS ONLINE NA REGIÃO (ZAP · VIVAREAL · QUINTOANDAR · OLX):
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={detailPortalLinks.zapUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-xs inline-flex items-center gap-1"
+                        >
+                          <span>ZAP Imóveis</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <a
+                          href={detailPortalLinks.vivaRealUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-cyan-100 text-cyan-800 border border-cyan-200 font-bold text-xs inline-flex items-center gap-1"
+                        >
+                          <span>VivaReal</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <a
+                          href={detailPortalLinks.neighborhoodSearchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs inline-flex items-center gap-1"
+                        >
+                          <span>ZAP/VivaReal no Bairro</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <a
+                          href={detailPortalLinks.quintoAndarUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-xs inline-flex items-center gap-1"
+                        >
+                          <span>QuintoAndar</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <a
+                          href={detailPortalLinks.olxUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-purple-100 text-purple-800 border border-purple-200 font-bold text-xs inline-flex items-center gap-1"
+                        >
+                          <span>OLX Imóveis</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
                     </div>
                   </div>
                 );

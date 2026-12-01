@@ -45,6 +45,7 @@ import {
   type SavedAiReportRecord,
 } from '../utils/aiInvestmentReportService';
 import { openAiInvestmentReportPdf } from '../utils/aiReportPdfExporter';
+import { buildPropertyPortalLinks } from '../utils/portalLinksHelper';
 
 interface AiInvestmentReportModalProps {
   isOpen: boolean;
@@ -888,56 +889,71 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                       )}
 
                       {/* Deep Links 1-Clique nos Portais */}
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <span className="text-[10px] font-black uppercase text-slate-500 mr-1">
-                          Conferir anúncios reais na região:
-                        </span>
-                        <a
-                          href={p.portalLinks.zapUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[11px] inline-flex items-center gap-1"
-                        >
-                          <span>ZAP Imóveis</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                        <a
-                          href={p.portalLinks.vivaRealUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-2.5 py-1.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 font-bold text-[11px] inline-flex items-center gap-1"
-                        >
-                          <span>VivaReal</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                        <a
-                          href={p.portalLinks.quintoAndarUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-[11px] inline-flex items-center gap-1"
-                        >
-                          <span>QuintoAndar</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                        <a
-                          href={p.portalLinks.olxUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-2.5 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 font-bold text-[11px] inline-flex items-center gap-1"
-                        >
-                          <span>OLX Imóveis</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                        <a
-                          href={p.portalLinks.mapsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] inline-flex items-center gap-1"
-                        >
-                          <span>Google Maps</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      </div>
+                      {(() => {
+                        const liveLinks = buildPropertyPortalLinks(p);
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <span className="text-[10px] font-black uppercase text-slate-500 mr-1">
+                              Ofertas online na região:
+                            </span>
+                            <a
+                              href={liveLinks.zapUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[11px] inline-flex items-center gap-1"
+                            >
+                              <span>ZAP Imóveis</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <a
+                              href={liveLinks.vivaRealUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 font-bold text-[11px] inline-flex items-center gap-1"
+                            >
+                              <span>VivaReal</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <a
+                              href={liveLinks.neighborhoodSearchUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Busca direta no Google por anúncios do ZAP Imóveis e VivaReal exatamente neste bairro/condomínio"
+                              className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-[11px] inline-flex items-center gap-1"
+                            >
+                              <span>ZAP/VivaReal no Bairro</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <a
+                              href={liveLinks.quintoAndarUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-[11px] inline-flex items-center gap-1"
+                            >
+                              <span>QuintoAndar</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <a
+                              href={liveLinks.olxUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 font-bold text-[11px] inline-flex items-center gap-1"
+                            >
+                              <span>OLX Imóveis</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <a
+                              href={liveLinks.mapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] inline-flex items-center gap-1"
+                            >
+                              <span>Google Maps</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}

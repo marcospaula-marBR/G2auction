@@ -120,6 +120,7 @@ export interface AiPropertyAnalysis {
     vivaRealUrl: string;
     quintoAndarUrl: string;
     olxUrl: string;
+    neighborhoodSearchUrl?: string;
     mapsUrl: string;
   };
 }
