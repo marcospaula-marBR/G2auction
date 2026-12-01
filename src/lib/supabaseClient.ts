@@ -1185,6 +1185,8 @@ export interface LatestCaixaImportStatus {
   source_generated_at: string | null;
   created_at: string;
   valid_rows: number;
+  last_success_generated_at?: string | null;
+  last_success_at?: string | null;
 }
 
 export async function fetchLatestCaixaImportStatusByUf(uf: string): Promise<LatestCaixaImportStatus | null> {
@@ -1200,12 +1202,34 @@ export async function fetchLatestCaixaImportStatusByUf(uf: string): Promise<Late
       .maybeSingle();
 
     if (error || !data) return null;
+
+    let lastSuccessGeneratedAt: string | null = data.status === 'SUCCESS' ? (data.source_generated_at || null) : null;
+    let lastSuccessAt: string | null = data.status === 'SUCCESS' ? data.created_at : null;
+
+    if (data.status !== 'SUCCESS') {
+      const { data: successRow } = await supabase
+        .from('caixa_imports')
+        .select('source_generated_at, created_at')
+        .eq('uf', ufUpper)
+        .eq('status', 'SUCCESS')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (successRow) {
+        lastSuccessGeneratedAt = successRow.source_generated_at || null;
+        lastSuccessAt = successRow.created_at || null;
+      }
+    }
+
     return {
       uf: data.uf,
       status: data.status || 'UNKNOWN',
       source_generated_at: data.source_generated_at || null,
       created_at: data.created_at,
       valid_rows: Number(data.valid_rows || 0),
+      last_success_generated_at: lastSuccessGeneratedAt,
+      last_success_at: lastSuccessAt,
     };
   } catch (e: any) {
     console.warn('[Latest Caixa Import Status Error]', e.message);

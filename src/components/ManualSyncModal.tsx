@@ -146,11 +146,21 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
             });
             const data = await resp.json();
 
-            if (data?.status === 'CAPTCHA_BLOCKED') {
-              blockedCaixaUfs.push(uf);
+            const isCaixaBlocked =
+              bank === 'caixa' &&
+              (data?.status === 'CAPTCHA_BLOCKED' ||
+                data?.status === 'WAF_BLOCKED' ||
+                data?.requiresManualCsv === true);
+
+            if (isCaixaBlocked) {
+              if (!blockedCaixaUfs.includes(uf)) {
+                blockedCaixaUfs.push(uf);
+              }
               updateStep(stepId, {
                 state: 'captcha',
-                message: data.message || 'CAIXA exigiu CAPTCHA (Radware) no servidor.',
+                message:
+                  data?.message ||
+                  'A CAIXA bloqueou a requisição em nuvem (HTTP 403 / WAF). Use o download oficial abaixo.',
                 written: 0,
                 removed: 0,
               });
@@ -206,12 +216,13 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
       setCaptchaBlockedUfs(blockedCaixaUfs);
       clearCatalogCaches();
       onSyncCompleted?.();
+      fetchLatestCaixaImportStatusByUf(effectivePreviewUf).then(setLatestCaixaStatus);
 
       setSummaryBanner({
         type: blockedCaixaUfs.length > 0 && !hasAnySuccess ? 'warning' : 'success',
         text: `Sincronização concluída: ${totalWritten.toLocaleString('pt-BR')} imóveis atualizados e ${totalRemoved.toLocaleString('pt-BR')} encerrados/deduplicados.${
           blockedCaixaUfs.length > 0
-            ? ` Atenção: CAIXA bloqueada por CAPTCHA em ${blockedCaixaUfs.join(', ')} (use o upload manual abaixo se desejar atualizar agora).`
+            ? ` Atenção: CAIXA bloqueada pelo WAF da CAIXA no servidor em nuvem em ${blockedCaixaUfs.join(', ')} (use os botões Baixar + Importar CSV oficial abaixo).`
             : ''
         }`,
       });
@@ -221,7 +232,8 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
   };
 
   const handleManualCaixaCsvUpload = (uf: string, e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
     if (!file) return;
     setUploadingCsvUf(uf);
     const t0 = Date.now();
@@ -236,7 +248,7 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
         const payload: PropertyUpsertPayload[] = parseResult.rows.map((row) => ({
           source: 'CAIXA',
           source_property_id: row.source_property_id,
-          title: `${row.property_type || 'Imóvel'} - ${row.city}`,
+          title: `${row.property_type || 'Imóvel'} — ${row.neighborhood || row.city}/${row.state || uf}`,
           property_type: row.property_type,
           sale_modality: row.sale_modality,
           state: row.state,
@@ -256,6 +268,8 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
           land_area: row.land_area,
           bedrooms: row.bedrooms,
           parking_spaces: row.parking_spaces,
+          auctioneer: 'Caixa Econômica Federal',
+          main_photo_url: `https://venda-imoveis.caixa.gov.br/fotos/F${row.source_property_id}21.jpg`,
           source_url: row.source_url,
           source_generated_at: parseResult.metadata.source_generated_at,
           source_fetched_at: parseResult.metadata.source_fetched_at,
@@ -301,8 +315,10 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
               : s
           )
         );
+        setCaptchaBlockedUfs((prev) => prev.filter((u) => u !== uf));
         clearCatalogCaches();
         onSyncCompleted?.();
+        fetchLatestCaixaImportStatusByUf(effectivePreviewUf).then(setLatestCaixaStatus);
         setSummaryBanner({
           type: 'success',
           text: `CAIXA ${uf} atualizada via CSV oficial (${upsertRes.totalProcessed.toLocaleString('pt-BR')} imóveis, ${reconcileRes.countPossiblyRemoved} removidos).`,
@@ -313,10 +329,63 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
           text: `Erro ao importar CSV da CAIXA (${uf}): ${err?.message || 'arquivo inválido'}`,
         });
       } finally {
+        inputEl.value = '';
         setUploadingCsvUf(null);
       }
     };
     reader.readAsText(file, 'iso-8859-1');
+  };
+
+  const formatCaixaStatusBadge = (status: string) => {
+    switch (status) {
+      case 'SUCCESS':
+        return { label: 'Atualizado', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' };
+      case 'WAF_BLOCKED':
+        return { label: 'Bloqueio WAF (nuvem)', cls: 'bg-amber-100 text-amber-800 border-amber-200' };
+      case 'CAPTCHA_BLOCKED':
+        return { label: 'CAPTCHA (nuvem)', cls: 'bg-amber-100 text-amber-800 border-amber-200' };
+      case 'ERROR':
+        return { label: 'Erro na última tentativa', cls: 'bg-red-100 text-red-800 border-red-200' };
+      default:
+        return { label: status, cls: 'bg-slate-200 text-slate-800 border-slate-300' };
+    }
+  };
+
+  const renderCaixaCsvPair = (targetUf: string, tone: 'amber' | 'sky') => {
+    const borderCls = tone === 'amber' ? 'border-amber-200' : 'border-sky-200';
+    const uploadBtnCls =
+      tone === 'amber'
+        ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+        : 'bg-sky-600 hover:bg-sky-700 text-white';
+
+    return (
+      <div key={targetUf} className={`flex items-center gap-1.5 bg-white border ${borderCls} rounded-xl p-1.5`}>
+        <a
+          href={buildCaixaFeedUrl(targetUf)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold text-[11px] flex items-center gap-1"
+        >
+          <ExternalLink className="w-3 h-3" />
+          <span>1. Baixar CSV {targetUf}</span>
+        </a>
+        <label className={`px-2.5 py-1 ${uploadBtnCls} rounded-lg font-black text-[11px] flex items-center gap-1 cursor-pointer`}>
+          {uploadingCsvUf === targetUf ? (
+            <Loader2 className="w-3 h-3 animate-spin" />
+          ) : (
+            <Upload className="w-3 h-3" />
+          )}
+          <span>2. Importar CSV {targetUf}</span>
+          <input
+            type="file"
+            accept=".csv,.txt"
+            className="hidden"
+            disabled={uploadingCsvUf !== null || isRunning}
+            onChange={(e) => handleManualCaixaCsvUpload(targetUf, e)}
+          />
+        </label>
+      </div>
+    );
   };
 
   return (
@@ -417,28 +486,37 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
               </div>
             </div>
 
-            {latestCaixaStatus && (
-              <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-slate-600">
-                <span className="flex items-center gap-1.5">
-                  <Database className="w-3.5 h-3.5 text-slate-500" />
-                  <span>
-                    Último registro CAIXA ({latestCaixaStatus.uf}):{' '}
-                    <strong className="text-slate-900">{latestCaixaStatus.status}</strong>
-                    {latestCaixaStatus.source_generated_at
-                      ? ` · Base ${latestCaixaStatus.source_generated_at.split('-').reverse().join('/')}`
-                      : ''}
+            {latestCaixaStatus && (() => {
+              const badge = formatCaixaStatusBadge(latestCaixaStatus.status);
+              const activeBaseDate =
+                latestCaixaStatus.source_generated_at || latestCaixaStatus.last_success_generated_at || null;
+              return (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <Database className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>
+                      CAIXA ({latestCaixaStatus.uf}):
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full border font-extrabold text-[10px] ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                    {activeBaseDate && (
+                      <span className="text-slate-700 font-semibold">
+                        · Base ativa {activeBaseDate.split('-').reverse().join('/')}
+                      </span>
+                    )}
                   </span>
-                </span>
-                <span>
-                  {new Date(latestCaixaStatus.created_at).toLocaleString('pt-BR', {
-                    day: '2-digit',
-                    month: '2-digit',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-              </div>
-            )}
+                  <span>
+                    {new Date(latestCaixaStatus.created_at).toLocaleString('pt-BR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Fontes */}
@@ -474,6 +552,25 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
               })}
             </div>
           </div>
+
+          {/* Atalho direto (2 cliques) para CSV oficial da CAIXA sem depender de IP da nuvem */}
+          {captchaBlockedUfs.length === 0 && selectedBanks.includes('caixa') && (
+            <div className="bg-sky-50/70 border border-sky-200 rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="font-black text-sky-950 block">
+                    Atualizar CAIXA ({effectivePreviewUf}) via CSV Oficial (sem bloqueio de nuvem)
+                  </span>
+                  <p className="text-[10.5px] text-sky-900 mt-0.5">
+                    A CAIXA costuma bloquear servidores em nuvem (HTTP 403 / WAF), mas libera o download direto no seu navegador brasileiro:
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {renderCaixaCsvPair(effectivePreviewUf, 'sky')}
+              </div>
+            </div>
+          )}
 
           {/* Progresso */}
           {stepLogs.length > 0 && (
@@ -518,7 +615,7 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
             </div>
           )}
 
-          {/* Fallback legítimo para CAIXA quando CAPTCHA bloquear */}
+          {/* Fallback legítimo para CAIXA quando WAF (HTTP 403) ou CAPTCHA bloquear o servidor */}
           {captchaBlockedUfs.length > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2.5">
               <div className="flex items-start gap-2">
@@ -528,39 +625,12 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
                     Download manual oficial da CAIXA ({captchaBlockedUfs.join(', ')})
                   </span>
                   <p className="text-[11px] text-amber-900 mt-0.5">
-                    O WAF da CAIXA exigiu verificação humana (Radware CAPTCHA) para requisições do servidor nestas UFs. Baixe o CSV oficial no seu navegador e envie abaixo:
+                    O WAF da CAIXA bloqueou (HTTP 403 / CAPTCHA) a requisição feita pelo servidor em nuvem para estas UFs. No seu navegador brasileiro o download abre normalmente — baixe e importe em 2 cliques abaixo:
                   </p>
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                {captchaBlockedUfs.map((blockedUf) => (
-                  <div key={blockedUf} className="flex items-center gap-1.5 bg-white border border-amber-200 rounded-xl p-1.5">
-                    <a
-                      href={buildCaixaFeedUrl(blockedUf)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold text-[11px] flex items-center gap-1"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>Baixar {blockedUf}</span>
-                    </a>
-                    <label className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg font-black text-[11px] flex items-center gap-1 cursor-pointer">
-                      {uploadingCsvUf === blockedUf ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : (
-                        <Upload className="w-3 h-3" />
-                      )}
-                      <span>Importar CSV {blockedUf}</span>
-                      <input
-                        type="file"
-                        accept=".csv,.txt"
-                        className="hidden"
-                        disabled={uploadingCsvUf !== null}
-                        onChange={(e) => handleManualCaixaCsvUpload(blockedUf, e)}
-                      />
-                    </label>
-                  </div>
-                ))}
+                {captchaBlockedUfs.map((blockedUf) => renderCaixaCsvPair(blockedUf, 'amber'))}
               </div>
             </div>
           )}

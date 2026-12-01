@@ -476,6 +476,23 @@ async function syncBradesco(supabase, uf) {
   };
 }
 
+async function insertCaixaImportStatus(supabase, ufUpper, status, startedAt) {
+  await supabase.from('caixa_imports').insert([
+    {
+      uf: ufUpper,
+      filename: `Lista_imoveis_${ufUpper}.csv`,
+      status,
+      total_rows: 0,
+      valid_rows: 0,
+      invalid_rows: 0,
+      inserted: 0,
+      updated: 0,
+      possibly_removed: 0,
+      execution_time_seconds: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
+    },
+  ]);
+}
+
 async function syncCaixa(supabase, uf) {
   const ufUpper = uf.toUpperCase();
   const targetUrl = `https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_${ufUpper}.csv`;
@@ -486,30 +503,48 @@ async function syncCaixa(supabase, uf) {
   });
 
   if (!resp.ok) {
-    await supabase.from('caixa_imports').insert([
-      {
+    const bodySnippet = (await resp.text().catch(() => '')).slice(0, 600).toLowerCase();
+    const isWafHttp = resp.status === 403 || resp.status === 401 || resp.status === 429;
+    const isRadwareChallenge =
+      bodySnippet.includes('radware') ||
+      bodySnippet.includes('captcha') ||
+      bodySnippet.includes('access denied') ||
+      bodySnippet.includes('forbidden');
+
+    const logStatus = isWafHttp ? 'WAF_BLOCKED' : 'ERROR';
+    await insertCaixaImportStatus(supabase, ufUpper, logStatus, t0);
+
+    if (isWafHttp) {
+      return {
+        ok: false,
+        bank: 'CAIXA',
         uf: ufUpper,
-        filename: `Lista_imoveis_${ufUpper}.csv`,
-        status: 'ERROR',
-        total_rows: 0,
-        valid_rows: 0,
-        invalid_rows: 0,
-        inserted: 0,
-        updated: 0,
-        possibly_removed: 0,
-        execution_time_seconds: Number(((Date.now() - t0) / 1000).toFixed(2)),
-      },
-    ]);
+        status: 'WAF_BLOCKED',
+        httpStatus: resp.status,
+        wafDetected: isRadwareChallenge,
+        requiresManualCsv: true,
+        officialCsvUrl: targetUrl,
+        fetched: 0,
+        written: 0,
+        removed: 0,
+        sourceGeneratedAt: null,
+        message: `A CAIXA bloqueou a requisição do servidor em nuvem (HTTP ${resp.status} / WAF) para ${ufUpper}. Baixe o CSV oficial no seu navegador e importe abaixo.`,
+      };
+    }
+
     return {
       ok: false,
       bank: 'CAIXA',
       uf: ufUpper,
       status: 'ERROR',
+      httpStatus: resp.status,
+      requiresManualCsv: true,
+      officialCsvUrl: targetUrl,
       fetched: 0,
       written: 0,
       removed: 0,
       sourceGeneratedAt: null,
-      message: `A CAIXA retornou HTTP ${resp.status} para ${ufUpper}.`,
+      message: `A CAIXA retornou HTTP ${resp.status} para ${ufUpper}. Baixe o CSV oficial pelo navegador caso queira importar agora.`,
     };
   }
 
@@ -518,25 +553,14 @@ async function syncCaixa(supabase, uf) {
   const low = text.toLowerCase();
 
   if (low.includes('captcha') || low.includes('radware') || low.slice(0, 200).includes('<html')) {
-    await supabase.from('caixa_imports').insert([
-      {
-        uf: ufUpper,
-        filename: `Lista_imoveis_${ufUpper}.csv`,
-        status: 'CAPTCHA_BLOCKED',
-        total_rows: 0,
-        valid_rows: 0,
-        invalid_rows: 0,
-        inserted: 0,
-        updated: 0,
-        possibly_removed: 0,
-        execution_time_seconds: Number(((Date.now() - t0) / 1000).toFixed(2)),
-      },
-    ]);
+    await insertCaixaImportStatus(supabase, ufUpper, 'CAPTCHA_BLOCKED', t0);
     return {
       ok: false,
       bank: 'CAIXA',
       uf: ufUpper,
       status: 'CAPTCHA_BLOCKED',
+      requiresManualCsv: true,
+      officialCsvUrl: targetUrl,
       fetched: 0,
       written: 0,
       removed: 0,
@@ -548,14 +572,33 @@ async function syncCaixa(supabase, uf) {
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
   let genDate = null;
   let headerIdx = 0;
+  let foundHeader = false;
   for (let i = 0; i < Math.min(lines.length, 10); i++) {
     const mDt = lines[i].match(/(\d{2})\/(\d{2})\/(\d{4})/);
     if (mDt && !genDate) genDate = `${mDt[3]}-${mDt[2]}-${mDt[1]}`;
     const lineLow = lines[i].toLowerCase();
     if (lineLow.includes('cidade') && (lineLow.includes('preço') || lineLow.includes('preco'))) {
       headerIdx = i;
+      foundHeader = true;
       break;
     }
+  }
+
+  if (!foundHeader) {
+    await insertCaixaImportStatus(supabase, ufUpper, 'WAF_BLOCKED', t0);
+    return {
+      ok: false,
+      bank: 'CAIXA',
+      uf: ufUpper,
+      status: 'WAF_BLOCKED',
+      requiresManualCsv: true,
+      officialCsvUrl: targetUrl,
+      fetched: 0,
+      written: 0,
+      removed: 0,
+      sourceGeneratedAt: null,
+      message: `Resposta inesperada da CAIXA para ${ufUpper} (possível bloqueio WAF). Baixe o CSV oficial pelo navegador e importe abaixo.`,
+    };
   }
 
   const headers = parseCsvLine(lines[headerIdx] || '', ';');

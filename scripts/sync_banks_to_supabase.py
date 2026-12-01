@@ -22,6 +22,7 @@ import re
 import sys
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -499,7 +500,13 @@ def fetch_caixa_uf(uf: str, csv_path: Path | None = None) -> tuple[str, list[dic
             if "captcha" in low or "radware" in low or "<html" in low[:200]:
                 return "CAPTCHA_BLOCKED", [], {"error": "WAF/Radware CAPTCHA na origem"}
             rows, meta = parse_caixa_csv_text(text, uf_upper, url)
+            if len(rows) == 0 and int(meta.get("total_rows", 0) or 0) == 0:
+                return "WAF_BLOCKED", [], {"error": "CSV vazio ou bloqueio WAF na resposta da CAIXA"}
             return "OK", rows, meta
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403, 429):
+            return "WAF_BLOCKED", [], {"error": f"HTTP {exc.code} (WAF/IP em nuvem bloqueado pela CAIXA)"}
+        return "ERROR", [], {"error": f"HTTP {exc.code}: {exc.reason}"}
     except Exception as exc:
         return "ERROR", [], {"error": str(exc)}
 
@@ -1244,7 +1251,14 @@ def main() -> int:
         if "caixa" in banks:
             for idx_uf, uf in enumerate(ufs):
                 t0 = time.time()
-                use_csv = caixa_csv_path if (caixa_csv_path and uf == "SP") else None
+                use_csv = None
+                if caixa_csv_path:
+                    if caixa_csv_path.is_dir():
+                        candidate = caixa_csv_path / f"Lista_imoveis_{uf}.csv"
+                        if candidate.exists():
+                            use_csv = candidate
+                    elif len(ufs) == 1 or f"_{uf}." in caixa_csv_path.name.upper():
+                        use_csv = caixa_csv_path
                 status, rows, meta = fetch_caixa_uf(uf, use_csv)
                 if status == "OK" and rows:
                     written = upsert_properties_batch(conn, rows)
