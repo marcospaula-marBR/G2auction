@@ -96,10 +96,11 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
     let cancelled = false;
     setIsGeocoding(true);
 
-    fetch('/api/geocode-properties', {
+    fetch('/api/location-intelligence?action=geocode', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        action: 'geocode',
         properties: toGeocode.map((p) => ({
           id: p.id,
           address: p.address?.street || '',

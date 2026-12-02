@@ -1,10 +1,6 @@
 /**
- * Endpoint Serverless: Geocodificação Real Sob Demanda com Cache Permanente no Supabase
- * POST /api/geocode-properties
- *
- * Recebe até 30 imóveis visíveis no mapa e resolve latitude/longitude via Mapbox Geocoding API
- * usando endereço completo → bairro → centro da cidade (com validação estrita de cidade/UF),
- * gravando permanentemente em `public.properties` para não repetir chamadas futuras.
+ * Helper compartilhado: Geocodificação Real Sob Demanda com Cache Permanente no Supabase.
+ * Prefixado com "_" para não contar como função serverless separada no plano Hobby da Vercel.
  */
 import { createClient } from '@supabase/supabase-js';
 
@@ -70,7 +66,6 @@ export function sanitizeStreetForGeocoding(address) {
     .replace(/,?\s*\b(?:casa|sala|loja|sl\.?|lj\.?)\s*(?:n[°º.]?\s*)?\d+[a-z0-9-]*\b/gi, ' ')
     .replace(/,\s*\b(?:condom[ií]nio|cond\.?|edif[ií]cio|ed\.?|residencial|res\.?)\b[^,]*/gi, ' ');
 
-  // Limpa vírgulas duplicadas e espaços
   clean = clean
     .replace(/\s*,\s*,+/g, ',')
     .replace(/^[\s,.-]+|[\s,.-]+$/g, '')
@@ -157,7 +152,7 @@ export async function geocodeSingleProperty(prop, token) {
       }
     }
 
-    // 1b. Tentativa removendo sufixo Bauru "-67" -> só o prefixo numérico ou nome da rua
+    // 1b. Tentativa removendo sufixo Bauru "-67" -> só o prefixo numérico
     const bauruCompact = cleanStreet.replace(/\b(\d{1,4})-\d{1,4}\b/g, '$1');
     if (bauruCompact !== cleanStreet) {
       const retryQuery = [bauruCompact, cleanNeigh, city, state, 'Brasil'].filter(Boolean).join(', ');
@@ -221,16 +216,16 @@ async function runWithConcurrency(items, concurrency, fn) {
   return results;
 }
 
-export default async function handler(req, res) {
+export async function handleGeocodeProperties(req, res, preParsedBody = null) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
   if (req.method !== 'POST') {
-    return res.status(405).json({ ok: false, error: 'Use POST /api/geocode-properties' });
+    return res.status(405).json({ ok: false, error: 'Use POST com action=geocode' });
   }
 
   try {
-    const body = await readJsonBody(req);
+    const body = preParsedBody && typeof preParsedBody === 'object' ? preParsedBody : await readJsonBody(req);
     const inputList = Array.isArray(body?.properties) ? body.properties.slice(0, 30) : [];
     if (inputList.length === 0) {
       return res.status(200).json({ ok: true, results: {}, geocodedCount: 0, cachedCount: 0 });

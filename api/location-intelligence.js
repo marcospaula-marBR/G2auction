@@ -22,6 +22,7 @@ import {
   formatGeminiError,
 } from './_geminiHelper.js';
 import { checkAndConsumeTenantAiCredit } from './_tenantQuota.js';
+import { handleGeocodeProperties } from './_geocodeHelper.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IBGE_UF_CACHE = new Map();
@@ -1020,6 +1021,14 @@ export default async function handler(req, res) {
 
   try {
     const body = await readJsonBody(req);
+    const isGeocodeAction =
+      body?.action === 'geocode' ||
+      req.query?.action === 'geocode' ||
+      (typeof req.url === 'string' && req.url.includes('action=geocode'));
+    if (isGeocodeAction) {
+      return handleGeocodeProperties(req, res, body);
+    }
+
     const rawProp = body?.property;
     if (!rawProp || typeof rawProp !== 'object') {
       return res.status(400).json({ ok: false, error: 'Informe o objeto property para análise do local.' });

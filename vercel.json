@@ -20,9 +20,6 @@
     },
     "api/notify-partner-status.js": {
       "maxDuration": 30
-    },
-    "api/geocode-properties.js": {
-      "maxDuration": 30
     }
   },
   "headers": [
@@ -46,6 +43,7 @@
     }
   ],
   "rewrites": [
+    { "source": "/api/geocode-properties", "destination": "/api/location-intelligence?action=geocode" },
     { "source": "/api/(.*)", "destination": "/api/$1" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
