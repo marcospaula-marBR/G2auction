@@ -35,3 +35,8 @@ __pycache__/
 
 # Banco SQLite de desenvolvimento da API
 leiloes_v3.db
+
+# Backups locais do banco de dados — NUNCA commitar (contém dados sensíveis / LGPD)!
+backups/
+*.sql.gz
+*.dump
