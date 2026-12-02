@@ -1498,7 +1498,8 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                       const rawId = prop.source_property_id || prop.hdnimovel || '';
                       const cleanHdn = String(rawId).replace(/\D/g, '') || extractHdnImovelFromUrl(prop.source_url || '');
                       const isCaixa = !prop.source || prop.source === 'CAIXA';
-                      const officialPhotoUrl = prop.main_photo_url || (isCaixa && cleanHdn ? `https://venda-imoveis.caixa.gov.br/fotos/F${cleanHdn}21.jpg` : '');
+                      const paddedCaixaHdn = cleanHdn ? String(cleanHdn).padStart(13, '0') : '';
+                      const officialPhotoUrl = prop.main_photo_url || (isCaixa && paddedCaixaHdn ? `https://venda-imoveis.caixa.gov.br/fotos/F${paddedCaixaHdn}21.jpg` : '');
 
                       const type = (prop.property_type || '').toLowerCase();
                       const houseFallbacks = [
@@ -1507,11 +1508,11 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                         'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?auto=format&fit=crop&w=800&q=80',
                       ];
                       const hashIdx = Math.abs(String(rawId || index).split('').reduce((acc, char) => acc + char.charCodeAt(0), 0));
-                      const defaultPlaceholder = type.includes('casa')
+                      const defaultPlaceholder = type.includes('casa') || type.includes('sobrado')
                         ? houseFallbacks[hashIdx % houseFallbacks.length]
-                        : type.includes('terreno')
+                        : type.includes('terreno') || type.includes('lote') || type.includes('gleba')
                         ? 'https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=800&q=80'
-                        : type.includes('comercial') || type.includes('sala') || type.includes('loja')
+                        : type.includes('comercial') || type.includes('sala') || type.includes('loja') || type.includes('prédio') || type.includes('predio') || type.includes('galpão') || type.includes('galpao')
                         ? 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=800&q=80'
                         : 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=800&q=80';
 

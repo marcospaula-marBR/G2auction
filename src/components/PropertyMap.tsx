@@ -1,11 +1,35 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import type { Property } from '../types/auction';
-import { Target, Maximize2, Box, Map, Layers, RefreshCw, AlertCircle } from 'lucide-react';
+import { Target, Maximize2, Box, Map as MapIcon, Layers, RefreshCw, AlertCircle, MapPin } from 'lucide-react';
 import L from 'leaflet';
 import { getCityCoordinates, clampCoordinatesToLand } from '../utils/cityCoordinates';
 import pgGeocodesData from '../data/praiaGrandeGeocodes.json';
 
 const pgGeocodes = pgGeocodesData as Record<string, { lat: number; lng: number }>;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+type GeocodePrecision = 'EXACT_ADDRESS' | 'STREET' | 'NEIGHBORHOOD' | 'CITY_CENTER';
+
+function getPrecisionBadgeMeta(precision: GeocodePrecision): { label: string; cls: string; dotColor: string } {
+  switch (precision) {
+    case 'EXACT_ADDRESS':
+      return { label: 'Endereço calibrado', cls: 'text-emerald-800 bg-emerald-50 border-emerald-200', dotColor: '#10b981' };
+    case 'STREET':
+      return { label: 'Rua calibrada', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200', dotColor: '#34d399' };
+    case 'NEIGHBORHOOD':
+      return { label: 'Aproximado pelo bairro', cls: 'text-sky-800 bg-sky-50 border-sky-200', dotColor: '#38bdf8' };
+    case 'CITY_CENTER':
+    default:
+      return { label: 'Centro da cidade (aprox.)', cls: 'text-amber-800 bg-amber-50 border-amber-200', dotColor: '#f59e0b' };
+  }
+}
+
+function formatCompactPriceBrl(val: number): string {
+  if (!val || val <= 0) return 'Sob Cons.';
+  if (val >= 1000000) return `R$ ${(val / 1000000).toFixed(1).replace('.', ',')}M`;
+  if (val >= 1000) return `R$ ${Math.round(val / 1000)}k`;
+  return `R$ ${Math.round(val)}`;
+}
 
 // Mapbox GL import dinâmico
 let mapboxgl: any = null;
@@ -47,37 +71,152 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
   const [is3DLoading, setIs3DLoading] = useState(false);
   const [error3D, setError3D] = useState<string | null>(null);
 
+  // Cache em memória da sessão + trigger de geocodificação real sob demanda
+  const [geocodedMap, setGeocodedMap] = useState<
+    Record<string, { lat: number; lng: number; precision: GeocodePrecision }>
+  >({});
+  const [isGeocoding, setIsGeocoding] = useState(false);
+  const requestedIdsRef = useRef<Set<string>>(new Set());
+
   const is3D = activeLayer === '3d';
 
-  // Obtém coordenadas exatas de rua ou com trava continental calibrada
-  const getPropertyCoords = (p: Property): { lat: number; lng: number } => {
-    // 1. Dicionário oficial de geocodificação de rua do Mapbox (precisão milimétrica de logradouro)
+  useEffect(() => {
+    const toGeocode = properties
+      .filter((p) => {
+        if (!p?.id || !UUID_REGEX.test(p.id)) return false;
+        if (geocodedMap[p.id] || requestedIdsRef.current.has(p.id)) return false;
+        const prec = p.address?.geocodePrecision;
+        return !prec || prec === 'CITY_CENTER';
+      })
+      .slice(0, 30);
+
+    if (toGeocode.length === 0) return;
+    toGeocode.forEach((p) => requestedIdsRef.current.add(p.id));
+
+    let cancelled = false;
+    setIsGeocoding(true);
+
+    fetch('/api/geocode-properties', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        properties: toGeocode.map((p) => ({
+          id: p.id,
+          address: p.address?.street || '',
+          neighborhood: p.address?.neighborhood || '',
+          city: p.address?.city || '',
+          state: p.address?.state || '',
+          zipcode: p.address?.zip || '',
+        })),
+      }),
+    })
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.ok || !data?.results || typeof data.results !== 'object') return;
+        const incoming = data.results as Record<string, { lat: number; lng: number; precision: GeocodePrecision }>;
+        if (Object.keys(incoming).length > 0) {
+          setGeocodedMap((prev) => ({ ...prev, ...incoming }));
+        }
+      })
+      .catch(() => {
+        // Fallback silencioso para coordenadas aproximadas
+      })
+      .finally(() => {
+        if (!cancelled) setIsGeocoding(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [properties, geocodedMap]);
+
+  // Obtém coordenadas base + precisão real sem jitter arbitrário
+  const getPropertyGeoInfo = (p: Property): { lat: number; lng: number; precision: GeocodePrecision } => {
+    const live = p?.id ? geocodedMap[p.id] : undefined;
+    if (live && Number.isFinite(live.lat) && Number.isFinite(live.lng)) {
+      return live;
+    }
+
     const rawAddr = p.address?.street || (p as any).address || (p as any).endereco || '';
     if (rawAddr && pgGeocodes[rawAddr]) {
-      return { lat: pgGeocodes[rawAddr].lat, lng: pgGeocodes[rawAddr].lng };
+      return { lat: pgGeocodes[rawAddr].lat, lng: pgGeocodes[rawAddr].lng, precision: 'EXACT_ADDRESS' };
     }
     if (rawAddr) {
       for (const key of Object.keys(pgGeocodes)) {
         if (key.includes(rawAddr) || rawAddr.includes(key)) {
-          return { lat: pgGeocodes[key].lat, lng: pgGeocodes[key].lng };
+          return { lat: pgGeocodes[key].lat, lng: pgGeocodes[key].lng, precision: 'EXACT_ADDRESS' };
         }
       }
     }
 
     const city = p.address?.city || (p as any).city;
     if (p.address && typeof p.address.lat === 'number' && typeof p.address.lng === 'number' && p.address.lat !== 0) {
-      return clampCoordinatesToLand(p.address.lat, p.address.lng, city);
+      const clamped = clampCoordinatesToLand(p.address.lat, p.address.lng, city);
+      return {
+        lat: clamped.lat,
+        lng: clamped.lng,
+        precision: p.address.geocodePrecision || 'CITY_CENTER',
+      };
     }
     const coords = getCityCoordinates(
       city,
       p.address?.state || (p as any).state,
       p.address?.neighborhood || (p as any).neighborhood
     );
-    return clampCoordinatesToLand(coords.lat, coords.lng, city);
+    const clamped = clampCoordinatesToLand(coords.lat, coords.lng, city);
+    return { lat: clamped.lat, lng: clamped.lng, precision: 'CITY_CENTER' };
   };
 
+  // Resolve sobreposição apenas quando 2+ imóveis caem no mesmo ponto (ex: unidades no mesmo prédio)
+  const resolvedGeoByPropertyId = useMemo(() => {
+    const buckets = new Map<string, number>();
+    const out: Record<string, { lat: number; lng: number; precision: GeocodePrecision }> = {};
+
+    properties.forEach((p, idx) => {
+      const keyId = p.id || `idx-${idx}`;
+      const base = getPropertyGeoInfo(p);
+      const bucketKey = `${Math.round(base.lat * 5000)}_${Math.round(base.lng * 5000)}`;
+      const slot = buckets.get(bucketKey) || 0;
+      buckets.set(bucketKey, slot + 1);
+
+      if (slot === 0) {
+        out[keyId] = base;
+      } else {
+        const angle = slot * 2.3999632; // ângulo áureo para espiral uniforme
+        const radiusDeg = 0.00018 * Math.sqrt(slot);
+        out[keyId] = {
+          lat: base.lat + Math.sin(angle) * radiusDeg,
+          lng: base.lng + Math.cos(angle) * radiusDeg,
+          precision: base.precision,
+        };
+      }
+    });
+
+    return out;
+  }, [properties, geocodedMap]);
+
+  const getPropertyCoords = (p: Property): { lat: number; lng: number; precision: GeocodePrecision } => {
+    if (p?.id && resolvedGeoByPropertyId[p.id]) {
+      return resolvedGeoByPropertyId[p.id];
+    }
+    return getPropertyGeoInfo(p);
+  };
+
+  const calibratedCount = useMemo(
+    () =>
+      properties.filter((p) => {
+        const prec = getPropertyGeoInfo(p).precision;
+        return prec === 'EXACT_ADDRESS' || prec === 'STREET' || prec === 'NEIGHBORHOOD';
+      }).length,
+    [properties, geocodedMap]
+  );
+
   // ── GERA HTML DO CARD RICO AO PASSAR O MOUSE (HOVER) ─────────────────────
-  const renderRichHoverCardHtml = (p: Property): string => {
+  const renderRichHoverCardHtml = (
+    p: Property,
+    precision: GeocodePrecision,
+    coords: { lat: number; lng: number }
+  ): string => {
     const rawPrice = p.secondAuctionPrice || p.estimatedMarketPrice || (p as any).sale_value || 0;
     const isSobConsulta = !rawPrice || rawPrice <= 0;
     const price = isSobConsulta ? 'Sob Consulta' : (rawPrice).toLocaleString('pt-BR');
@@ -120,6 +259,14 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
       : bankName.includes('BRADESCO')
       ? 'bg-red-900 text-white'
       : 'bg-blue-700 text-white';
+
+    const precMeta = getPrecisionBadgeMeta(precision);
+    const mapsQuery = encodeURIComponent(
+      [street && !/^bairro\s+/i.test(street) ? street : '', neighborhood, city, state, 'Brasil']
+        .filter(Boolean)
+        .join(', ') || `${coords.lat},${coords.lng}`
+    );
+    const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
 
     return `
       <div class="p-3.5 max-w-[320px] font-sans text-slate-900 bg-white rounded-2xl">
@@ -188,16 +335,27 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
             <span class="font-bold">${pricePerM2 > 0 ? `R$ ${pricePerM2.toLocaleString('pt-BR')}/m²` : 'Não informado'}</span>
           </div>
 
-          <div class="flex items-center justify-between text-[10px] py-0.5 px-2 rounded-md border text-indigo-700 bg-indigo-50 border-indigo-200">
-            <span class="font-bold">⚖️ Auditoria Jurídica/Geo:</span>
-            <span class="font-bold">Pendente · Ficha 360°</span>
+          <div class="flex items-center justify-between text-[10px] py-0.5 px-2 rounded-md border ${precMeta.cls}">
+            <span class="font-bold">📍 Precisão Geo:</span>
+            <span class="font-black">${precMeta.label}</span>
           </div>
         </div>
 
-        <!-- Dica de Ação / Botão de Abertura da Ficha 360° -->
-        <div class="mt-2.5 text-center text-[10px] font-black text-white bg-gradient-to-r from-orange-600 to-amber-600 py-1.5 px-3 rounded-xl shadow-xs hover:from-orange-700 hover:to-amber-700 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
-          <span>Abrir Ficha 360° deste Imóvel</span>
-          <span class="text-xs">➔</span>
+        <!-- Dica de Ação / Botões -->
+        <div class="mt-2.5 flex items-center gap-1.5">
+          <div class="flex-1 text-center text-[10px] font-black text-white bg-gradient-to-r from-orange-600 to-amber-600 py-1.5 px-2.5 rounded-xl shadow-xs hover:from-orange-700 hover:to-amber-700 transition-all flex items-center justify-center gap-1 cursor-pointer">
+            <span>Abrir Ficha 360°</span>
+            <span>➔</span>
+          </div>
+          <a
+            href="${googleMapsUrl}"
+            target="_blank"
+            rel="noopener noreferrer"
+            onclick="event.stopPropagation();"
+            class="text-[10px] font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 py-1.5 px-2.5 rounded-xl whitespace-nowrap"
+          >
+            Google Maps ↗
+          </a>
         </div>
       </div>
     `;
@@ -306,7 +464,7 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
       const marker = L.marker([coords.lat, coords.lng], { icon: customIcon }).addTo(map);
 
       // Popup Rico com autoPan: false (o mapa nunca corre no hover)
-      const popupContent = renderRichHoverCardHtml(p);
+      const popupContent = renderRichHoverCardHtml(p, coords.precision, coords);
       marker.bindPopup(popupContent, {
         closeButton: false,
         offset: [0, -10],
@@ -363,7 +521,7 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
     if (bounds.isValid() && properties.length > 0) {
       map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
     }
-  }, [properties, selectedProperty, activeLayer, is3D, map2DType]);
+  }, [properties, selectedProperty, activeLayer, is3D, map2DType, geocodedMap]);
 
   // ── MAPBOX 3D (CORREÇÃO DE IMPORTAÇÃO ESM + REDIMENSIONAMENTO FORÇADO) ────
   useEffect(() => {
@@ -456,76 +614,71 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
             /* camada opcional de prédios 3D */
           }
 
-          // Adiciona Marcadores Flutuantes 3D
+          // Adiciona Marcadores Pill Limpos no Mapa 3D (sem empilhar cartões gigantes)
           properties.forEach((p) => {
             const coords = getPropertyCoords(p);
             const rawP = p.secondAuctionPrice || p.estimatedMarketPrice || (p as any).sale_value || 0;
             const isSobConsulta = !rawP || rawP <= 0;
-            const price = isSobConsulta
-              ? 'Sob Consulta'
-              : rawP.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+            const compactPrice = isSobConsulta ? 'Sob Cons.' : formatCompactPriceBrl(rawP);
             const rawDiscount = p.apparentDiscountPercentage || (p as any).discount_percentage || 0;
             const discount = Math.round(Number(rawDiscount));
             const hasDiscount = !isSobConsulta && discount > 0 && discount < 100;
-            const area = p.area || (p as any).private_area || (p as any).total_area || 72;
-            const title = p.title || p.address?.neighborhood || 'Imóvel';
             const isSelected = selectedProperty?.id === p.id;
             const bankName = p.bankName || p.originBank || 'CAIXA';
             const bankAbbr = bankName.includes('SANTANDER')
-              ? 'SANTANDER'
+              ? 'SNT'
               : bankName.includes('BRADESCO')
-              ? 'BRADESCO'
-              : 'CAIXA';
+              ? 'BRD'
+              : 'CEF';
+            const precMeta = getPrecisionBadgeMeta(coords.precision);
+            const bgColor = isSelected
+              ? '#0f172a'
+              : hasDiscount && discount >= 50
+              ? '#059669'
+              : hasDiscount && discount >= 35
+              ? '#ea580c'
+              : '#1e293b';
 
             const el = document.createElement('div');
             el.innerHTML = `
               <div style="
-                background: ${isSelected ? '#0f172a' : 'rgba(255, 255, 255, 0.95)'};
-                color: ${isSelected ? '#f8fafc' : '#0f172a'};
-                border: 2px solid ${isSelected ? '#f97316' : '#cbd5e1'};
-                border-radius: 16px;
-                padding: 7px 10px;
+                background: ${bgColor};
+                color: ${isSelected ? '#fb923c' : '#ffffff'};
+                border: 2px solid ${isSelected ? '#fb923c' : '#ffffff'};
+                border-radius: 999px;
+                padding: 4px 10px;
                 font-family: system-ui, -apple-system, sans-serif;
                 font-size: 11px;
-                font-weight: 800;
-                box-shadow: 0 10px 25px rgba(0,0,0,0.3);
-                min-width: 150px;
+                font-weight: 900;
+                box-shadow: 0 6px 16px rgba(0,0,0,0.35);
+                white-space: nowrap;
                 cursor: pointer;
-                transition: all 0.2s;
                 position: relative;
-                backdrop-filter: blur(8px);
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
               ">
-                <div style="display:flex; justify-content:space-between; font-size:9px; opacity:0.75; margin-bottom:2px; font-weight:900; text-transform:uppercase;">
-                  <span>🏦 ${bankAbbr}</span>
-                  <span>📐 ${area}m²</span>
-                </div>
-                <div style="font-size:11px; margin-bottom:2px; line-height:1.2; font-weight:900;">
-                  ${title.substring(0, 20)}${title.length > 20 ? '…' : ''}
-                </div>
-                <div style="font-size:13px; font-weight:900; color:${isSelected ? '#fb923c' : '#059669'}; margin-bottom:2px;">
-                  ${price}
-                </div>
-                <div style="display:flex; justify-content:space-between; font-size:10px;">
-                  ${hasDiscount ? `<span style="color:#ea580c; font-weight:900;">-${discount}% desc.</span>` : `<span style="opacity:0.75; font-weight:700;">Sob Consulta</span>`}
-                  <span style="opacity:0.75;">${p.address?.city || 'SP'}</span>
-                </div>
+                <span style="width:7px; height:7px; border-radius:999px; background:${precMeta.dotColor}; flex-shrink:0;"></span>
+                <span style="font-size:9px; opacity:0.85;">${bankAbbr}</span>
+                <span>${compactPrice}</span>
+                ${hasDiscount ? `<span style="background:rgba(255,255,255,0.2); padding:1px 5px; border-radius:999px; font-size:9px;">-${discount}%</span>` : ''}
                 <div style="
-                  position:absolute; bottom:-7px; left:50%; transform:translateX(-50%);
+                  position:absolute; bottom:-6px; left:50%; transform:translateX(-50%);
                   width:0; height:0;
-                  border-left:7px solid transparent;
-                  border-right:7px solid transparent;
-                  border-top:7px solid ${isSelected ? '#0f172a' : 'rgba(255,255,255,0.95)'};
+                  border-left:6px solid transparent;
+                  border-right:6px solid transparent;
+                  border-top:6px solid ${bgColor};
                 "></div>
               </div>
             `;
             el.style.cursor = 'pointer';
 
             const mapboxPopup = new mb.Popup({
-              offset: 25,
+              offset: 20,
               closeButton: false,
               closeOnClick: false,
               maxWidth: '320px',
-            }).setHTML(renderRichHoverCardHtml(p));
+            }).setHTML(renderRichHoverCardHtml(p, coords.precision, coords));
 
             let mbCloseTimer: any = null;
             const scheduleMbClose = () => {
@@ -623,7 +776,7 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
         mapboxInstanceRef.current = null;
       }
     };
-  }, [is3D, properties, selectedProperty]);
+  }, [is3D, properties, selectedProperty, geocodedMap]);
 
   const handleFocusSelectedProperty = () => {
     if (!selectedProperty) return;
@@ -760,7 +913,7 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
             !is3D ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
-          <Map className="w-4 h-4 text-orange-400" />
+          <MapIcon className="w-4 h-4 text-orange-400" />
           <span>Mapa 2D</span>
         </button>
 
@@ -777,9 +930,21 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
         </button>
       </div>
 
-      {/* Indicador de Hover Inteligente */}
-      <div className="absolute bottom-4 left-4 z-10 bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold px-3 py-1.5 rounded-full border border-white/20 hidden sm:flex items-center gap-1.5 pointer-events-none">
-        <span>💡 Passe o mouse sobre qualquer balão para ver dados completos</span>
+      {/* Indicador de Calibração Geográfica e Hover */}
+      <div className="absolute bottom-4 left-4 z-10 bg-slate-900/85 backdrop-blur-md text-white text-[10px] font-bold px-3 py-1.5 rounded-full border border-white/20 hidden sm:flex items-center gap-2 pointer-events-none">
+        {isGeocoding ? (
+          <>
+            <RefreshCw className="w-3 h-3 text-sky-400 animate-spin" />
+            <span>Calibrando endereços reais no mapa...</span>
+          </>
+        ) : (
+          <>
+            <MapPin className="w-3 h-3 text-emerald-400" />
+            <span>
+              {calibratedCount}/{properties.length} imóveis calibrados por endereço/bairro · passe o mouse sobre o pino
+            </span>
+          </>
+        )}
       </div>
     </div>
   );

@@ -42,6 +42,7 @@ export function adaptCatalogItemToProperty(raw: any, index: number = 0): Propert
   let baseLat: number;
   let baseLng: number;
   let hasExactCoords = false;
+  let geocodePrecision: 'EXACT_ADDRESS' | 'STREET' | 'NEIGHBORHOOD' | 'CITY_CENTER' = 'CITY_CENTER';
 
   const rawLat = parseFloat(raw.latitude ?? raw.lat);
   const rawLng = parseFloat(raw.longitude ?? raw.lng);
@@ -61,31 +62,38 @@ export function adaptCatalogItemToProperty(raw: any, index: number = 0): Propert
     baseLat = rawLat;
     baseLng = rawLng;
     hasExactCoords = true;
+    const rawPrec = String(raw.geocode_precision || raw.geocodePrecision || '').toUpperCase();
+    geocodePrecision =
+      rawPrec === 'EXACT_ADDRESS' || rawPrec === 'STREET' || rawPrec === 'NEIGHBORHOOD' || rawPrec === 'CITY_CENTER'
+        ? (rawPrec as any)
+        : 'EXACT_ADDRESS';
   } else if (matchedGeo && typeof matchedGeo.lat === 'number') {
     baseLat = matchedGeo.lat;
     baseLng = matchedGeo.lng;
     hasExactCoords = true;
+    geocodePrecision = 'EXACT_ADDRESS';
   } else {
     // 2. Busca por bairro específico calibrado
     const neighCoords = getNeighborhoodCoordinates(city, neighborhood);
     if (neighCoords) {
       baseLat = neighCoords.lat;
       baseLng = neighCoords.lng;
+      geocodePrecision = 'NEIGHBORHOOD';
     } else {
       // 3. Centroide da cidade calibrado em terra firme
       const cityCoords = getCityCoordinates(city, state);
       baseLat = cityCoords.lat;
       baseLng = cityCoords.lng;
+      geocodePrecision = 'CITY_CENTER';
     }
   }
 
-  // Micro-offset geográfico seguro para imóveis da mesma área não ficarem 100% colados (máx ~150-200m)
+  // Micro-offset geográfico apenas para centroide não calibrado; coordenadas do DB ou bairro calibrado são preservadas
   let finalLat = baseLat;
   let finalLng = baseLng;
   if (!hasExactCoords) {
     const seed = (raw.source_property_id ? parseInt(String(raw.source_property_id).replace(/\D/g, '').slice(-4), 10) : index) || index;
     const latOffset = Math.sin(seed * 0.73 + index) * 0.0015;
-    // Deslocamento suave com viés para o interior
     const lngOffset = (Math.cos(seed * 0.81 + index) - 0.25) * 0.0015;
     finalLat += latOffset;
     finalLng += lngOffset;
@@ -135,9 +143,11 @@ export function adaptCatalogItemToProperty(raw: any, index: number = 0): Propert
 
   // Tipo / Categoria
   const rawType = raw.property_type || descFields?.property_type || raw.raw_list_data?.['Tipo'] || 'Apartamento';
-  const category = (rawType.includes('Casa') || rawType.includes('Sobrado') ? 'Casa'
-    : rawType.includes('Terreno') || rawType.includes('Lote') ? 'Terreno'
-    : rawType.includes('Comercial') || rawType.includes('Sala') || rawType.includes('Galpão') || rawType.includes('Loja') ? 'Comercial'
+  const rawTypeLow = String(rawType).toLowerCase();
+  const category = (rawTypeLow.includes('casa') || rawTypeLow.includes('sobrado') ? 'Casa'
+    : rawTypeLow.includes('galpão') || rawTypeLow.includes('galpao') ? 'Galpão'
+    : rawTypeLow.includes('terreno') || rawTypeLow.includes('lote') || rawTypeLow.includes('gleba') ? 'Terreno'
+    : rawTypeLow.includes('comercial') || rawTypeLow.includes('sala') || rawTypeLow.includes('loja') || rawTypeLow.includes('prédio') || rawTypeLow.includes('predio') ? 'Comercial'
     : 'Apartamento') as any;
 
   // Áreas
@@ -173,7 +183,8 @@ export function adaptCatalogItemToProperty(raw: any, index: number = 0): Propert
   // Foto oficial ou fallback
   const hdnImovel = extractHdnImovelFromUrl(raw.source_url || '') || raw.source_property_id;
   const cleanHdn = String(hdnImovel || '').replace(/\D/g, '');
-  const officialCaixaPhoto = cleanHdn ? `https://venda-imoveis.caixa.gov.br/fotos/F${cleanHdn}21.jpg` : '';
+  const paddedCaixaHdn = cleanHdn ? cleanHdn.padStart(13, '0') : '';
+  const officialCaixaPhoto = paddedCaixaHdn ? `https://venda-imoveis.caixa.gov.br/fotos/F${paddedCaixaHdn}21.jpg` : '';
   const mainPhoto = raw.main_photo_url || officialCaixaPhoto;
   const fallbackList = PROPERTY_TYPE_FALLBACK_IMAGES[category] || PROPERTY_TYPE_FALLBACK_IMAGES.Apartamento;
   const fallbackPhoto = fallbackList[index % fallbackList.length];
@@ -194,9 +205,10 @@ export function adaptCatalogItemToProperty(raw: any, index: number = 0): Propert
       neighborhood: raw.neighborhood || 'Bairro Central',
       city: city,
       state: state,
-      zip: '00000-000',
+      zip: raw.zipcode || '00000-000',
       lat: safeCoords.lat,
       lng: safeCoords.lng,
+      geocodePrecision,
     },
     appraisalValue: appraisalValue,
     firstAuctionPrice: raw.first_auction_value || (raw.has_both_auctions ? appraisalValue : 0),

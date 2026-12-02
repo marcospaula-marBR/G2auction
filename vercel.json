@@ -20,6 +20,9 @@
     },
     "api/notify-partner-status.js": {
       "maxDuration": 30
+    },
+    "api/geocode-properties.js": {
+      "maxDuration": 30
     }
   },
   "headers": [

@@ -46,6 +46,7 @@ export interface Property {
     zip: string;
     lat: number;
     lng: number;
+    geocodePrecision?: 'EXACT_ADDRESS' | 'STREET' | 'NEIGHBORHOOD' | 'CITY_CENTER';
   };
 
   // Valores do Leilão

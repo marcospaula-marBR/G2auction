@@ -144,30 +144,61 @@ function inferPropertyType(text) {
 
 function parseCaixaDescription(desc) {
   if (!desc) return {};
-  const lower = desc.toLowerCase();
-  let property_type = 'Imóvel';
-  if (lower.includes('apartamento')) property_type = 'Apartamento';
-  else if (lower.includes('casa') || lower.includes('sobrado')) property_type = 'Casa';
-  else if (lower.includes('terreno') || lower.includes('lote') || lower.includes('gleba')) property_type = 'Terreno';
-  else if (lower.includes('galpão') || lower.includes('galpao')) property_type = 'Galpão';
-  else if (lower.includes('loja')) property_type = 'Loja';
-  else if (lower.includes('sala')) property_type = 'Sala';
-  else if (lower.includes('comercial') || lower.includes('prédio') || lower.includes('predio')) property_type = 'Comercial';
-
+  const rawStr = String(desc);
+  const firstSegment = rawStr.split(',')[0].trim().toLowerCase();
+  const bedsM = rawStr.match(/(\d+)\s*qto\(s\)|(\d+)\s*quarto/i);
+  const vagasM = rawStr.match(/(\d+)\s*vaga/i);
   const grabNum = (re) => {
-    const m = desc.match(re);
+    const m = rawStr.match(re);
     return m ? parseBrNumber(m[1]) : null;
   };
-  const bedsM = desc.match(/(\d+)\s*qto\(s\)|(\d+)\s*quarto/i);
-  const vagasM = desc.match(/(\d+)\s*vaga/i);
+
+  const privateArea = grabNum(/([\d.,]+)\s*(?:m2|m²)?\s*de\s*[áa]rea\s*privativa/i);
+  const totalArea = grabNum(/([\d.,]+)\s*(?:m2|m²)?\s*de\s*[áa]rea\s*total/i);
+  const landArea = grabNum(/([\d.,]+)\s*(?:m2|m²)?\s*de\s*[áa]rea\s*(?:do\s*)?terreno/i);
+  const parkingSpaces = vagasM ? Number(vagasM[1]) : null;
+
+  let property_type = 'Imóvel';
+  if (firstSegment.includes('apartamento')) property_type = 'Apartamento';
+  else if (firstSegment.includes('casa') || firstSegment.includes('sobrado')) property_type = 'Casa';
+  else if (firstSegment.includes('galpão') || firstSegment.includes('galpao')) property_type = 'Galpão';
+  else if (firstSegment.includes('loja')) property_type = 'Loja';
+  else if (firstSegment.includes('sala')) property_type = 'Sala';
+  else if (firstSegment.includes('prédio') || firstSegment.includes('predio')) property_type = 'Prédio';
+  else if (firstSegment.includes('comercial')) property_type = 'Comercial';
+  else if (firstSegment.includes('imóvel rural') || firstSegment.includes('imovel rural')) property_type = 'Rural';
+  else if (
+    firstSegment.includes('terreno') ||
+    firstSegment.includes('lote') ||
+    firstSegment.includes('gleba') ||
+    firstSegment.includes('chácara') ||
+    firstSegment.includes('sítio') ||
+    firstSegment.includes('fazenda')
+  ) {
+    property_type = 'Terreno';
+  } else if (firstSegment === 'outros') {
+    property_type = (privateArea && privateArea > 0) || (parkingSpaces && parkingSpaces > 0) ? 'Comercial' : 'Imóvel';
+  } else {
+    const cleanLower = rawStr
+      .replace(/[\d.,]+\s*(?:m2|m²)?\s*de\s*[áa]rea\s*(?:do\s*)?terreno/gi, ' ')
+      .toLowerCase();
+    if (cleanLower.includes('apartamento')) property_type = 'Apartamento';
+    else if (cleanLower.includes('casa') || cleanLower.includes('sobrado')) property_type = 'Casa';
+    else if (cleanLower.includes('galpão') || cleanLower.includes('galpao')) property_type = 'Galpão';
+    else if (cleanLower.includes('loja')) property_type = 'Loja';
+    else if (cleanLower.includes('sala')) property_type = 'Sala';
+    else if (cleanLower.includes('prédio') || cleanLower.includes('predio')) property_type = 'Prédio';
+    else if (cleanLower.includes('comercial')) property_type = 'Comercial';
+    else if (cleanLower.includes('terreno') || cleanLower.includes('lote') || cleanLower.includes('gleba')) property_type = 'Terreno';
+  }
 
   return {
     property_type,
-    private_area: grabNum(/([\d.,]+)\s*(?:m2|m²)?\s*de\s*[áa]rea\s*privativa/i),
-    total_area: grabNum(/([\d.,]+)\s*(?:m2|m²)?\s*de\s*[áa]rea\s*total/i),
-    land_area: grabNum(/([\d.,]+)\s*(?:m2|m²)?\s*de\s*[áa]rea\s*do\s*terreno/i),
+    private_area: privateArea,
+    total_area: totalArea,
+    land_area: landArea,
     bedrooms: bedsM ? Number(bedsM[1] || bedsM[2]) : null,
-    parking_spaces: vagasM ? Number(vagasM[1]) : null,
+    parking_spaces: parkingSpaces,
   };
 }
 
@@ -853,7 +884,7 @@ async function syncCaixa(supabase, uf) {
       land_area: parsedDesc.land_area,
       bedrooms: parsedDesc.bedrooms,
       parking_spaces: parsedDesc.parking_spaces,
-      main_photo_url: `https://venda-imoveis.caixa.gov.br/fotos/F${propId}21.jpg`,
+      main_photo_url: `https://venda-imoveis.caixa.gov.br/fotos/F${String(propId).replace(/\D/g, '').padStart(13, '0')}21.jpg`,
       first_auction_date: null,
       second_auction_date: null,
       auction_date: null,

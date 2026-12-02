@@ -116,7 +116,7 @@ export function extractCaixaPhotos(html: string, caixaId: string): string[] {
   }
 
   if (foundUrls.size === 0 && caixaId) {
-    const cleanId = String(caixaId).replace(/\D/g, '');
+    const cleanId = String(caixaId).replace(/\D/g, '').padStart(13, '0');
     foundUrls.add(`https://venda-imoveis.caixa.gov.br/fotos/F${cleanId}21.jpg`);
   }
 

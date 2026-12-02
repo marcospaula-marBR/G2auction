@@ -313,16 +313,18 @@ export function parseCaixaDescription(description: string): {
 
   // 1. Tipo do Imóvel
   let property_type: string | null = null;
-  const typeMatch = description.match(/^(Apartamento|Casa|Terreno|Sobrado|Galpão|Prédio|Loja|Sala|Comercial|Chácara|Sítio|Fazenda)/i);
+  const typeMatch = description.match(/^(Apartamento|Casa|Terreno|Sobrado|Galpão|Prédio|Loja|Sala|Comercial|Chácara|Sítio|Fazenda|Gleba(?:\s+Urbana)?|Lote|Imóvel rural|Outros)/i);
   if (typeMatch) {
     const rawType = typeMatch[1].toLowerCase();
     if (rawType === 'apartamento') property_type = 'Apartamento';
     else if (rawType === 'casa' || rawType === 'sobrado') property_type = 'Casa';
-    else if (rawType === 'terreno' || rawType === 'chácara' || rawType === 'sítio' || rawType === 'fazenda') property_type = 'Terreno';
+    else if (rawType.includes('terreno') || rawType.includes('gleba') || rawType === 'lote' || rawType === 'chácara' || rawType === 'sítio' || rawType === 'fazenda') property_type = 'Terreno';
+    else if (rawType.includes('rural')) property_type = 'Rural';
     else if (rawType === 'loja') property_type = 'Loja';
     else if (rawType === 'sala') property_type = 'Sala';
     else if (rawType === 'galpão') property_type = 'Galpão';
     else if (rawType === 'prédio') property_type = 'Prédio';
+    else if (rawType === 'outros') property_type = 'Imóvel';
     else property_type = 'Comercial';
   }
 
