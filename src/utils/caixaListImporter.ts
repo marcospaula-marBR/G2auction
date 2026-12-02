@@ -48,12 +48,131 @@ export interface CaixaCsvParseResult {
   invalid_rows_count: number;
 }
 
+export const CAIXA_DOWNLOAD_LIST_PAGE_URL =
+  'https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp';
+
+export const VALID_BRAZILIAN_UFS = new Set([
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO',
+  'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI',
+  'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
+]);
+
 /**
  * Constrói a URL oficial de acesso ao CSV por UF da CAIXA.
  */
 export function buildCaixaFeedUrl(uf: string): string {
   const cleanUf = (uf || 'SP').trim().toUpperCase();
+  if (cleanUf === 'GERAL') {
+    return 'https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_geral.csv';
+  }
   return `https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_${cleanUf}.csv`;
+}
+
+/**
+ * Detecta se o conteúdo de um arquivo .csv da CAIXA é na verdade uma página HTML
+ * de bloqueio/WAF/CAPTCHA ou está vazio/sem cabeçalho válido.
+ * Retorna uma mensagem amigável em português se inválido, ou null se válido.
+ */
+export function detectInvalidCaixaCsvContent(content: string): string | null {
+  if (!content || typeof content !== 'string') {
+    return 'O arquivo está vazio ou não pôde ser lido.';
+  }
+  const trimmed = content.trim();
+  if (trimmed.length < 60) {
+    return 'O arquivo baixado está praticamente vazio. Acesse a página oficial da CAIXA (download-lista.asp), selecione o estado e tente baixar novamente.';
+  }
+
+  const head = trimmed.slice(0, 4000).toLowerCase();
+  const htmlOrBlockMarkers = [
+    '<!doctype',
+    '<html',
+    '<head',
+    '<body',
+    '<script',
+    'access denied',
+    'radware',
+    'azion',
+    'cloudflare',
+    'g-recaptcha',
+    'bot manager',
+    'acesso negado',
+    'erro 403',
+    'service unavailable',
+  ];
+  const foundMarker = htmlOrBlockMarkers.find((m) => head.includes(m));
+  if (foundMarker) {
+    return (
+      'Este arquivo não contém imóveis — a CAIXA salvou uma página HTML de proteção/sessão ' +
+      `("${foundMarker}") em vez do CSV. Abra a página oficial download-lista.asp no navegador, selecione o estado e baixe o arquivo novamente.`
+    );
+  }
+  if (/\bcaptcha\b/i.test(head) && !head.includes('n° do imóvel') && !head.includes('nº do imóvel')) {
+    return 'O arquivo recebido parece ser uma verificação CAPTCHA da CAIXA, sem dados de imóveis.';
+  }
+
+  const lines = trimmed.split(/\r?\n/).slice(0, 40);
+  const expectedTerms = [
+    'imóvel',
+    'imovel',
+    'uf',
+    'cidade',
+    'preço',
+    'preco',
+    'descrição',
+    'descricao',
+    'avaliação',
+    'avaliacao',
+    'endereço',
+    'endereco',
+  ];
+  const hasValidHeader = lines.some((line) => {
+    if (!line.includes(';') && !line.includes(',')) return false;
+    const low = line.toLowerCase();
+    let matches = 0;
+    for (const term of expectedTerms) {
+      if (low.includes(term)) matches++;
+    }
+    return matches >= 2;
+  });
+
+  if (!hasValidHeader) {
+    return 'Cabeçalho CSV oficial da CAIXA não encontrado no arquivo. Confira se o download foi concluído por completo.';
+  }
+
+  return null;
+}
+
+/**
+ * Extrai a UF (ou 'GERAL') a partir do nome do arquivo CSV da CAIXA.
+ */
+export function extractUfFromFilename(filename: string): string | null {
+  if (!filename) return null;
+  const base = String(filename).trim().split(/[\\/]/).pop() || '';
+  if (/lista_imoveis_geral/i.test(base) || /\bgeral\.csv$/i.test(base)) {
+    return 'GERAL';
+  }
+  const m = base.match(/imoveis[_-]([a-z]{2})\b/i) || base.match(/\b([a-z]{2})\.csv$/i);
+  if (m) {
+    const candidate = m[1].toUpperCase();
+    if (VALID_BRAZILIAN_UFS.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Agrupa registros parseados por UF válida (2 letras), permitindo importar Lista_imoveis_geral.csv de uma só vez.
+ */
+export function groupParsedCaixaRowsByUf<T extends { state?: string | null }>(
+  rows: T[]
+): Record<string, T[]> {
+  const grouped: Record<string, T[]> = {};
+  for (const row of rows || []) {
+    const uf = String(row?.state || '').trim().toUpperCase().slice(0, 2);
+    if (!VALID_BRAZILIAN_UFS.has(uf)) continue;
+    if (!grouped[uf]) grouped[uf] = [];
+    grouped[uf].push(row);
+  }
+  return grouped;
 }
 
 /**
@@ -367,7 +486,13 @@ export function parseCaixaCsv(
       : `https://venda-imoveis.caixa.gov.br/sistema/detalhe-imovel.asp?hdnOrigem=index&hdnimovel=${source_property_id}`;
 
 
-    const state = (idxUf !== -1 ? cols[idxUf] : uf).trim().toUpperCase();
+    const colStateRaw = idxUf !== -1 ? cols[idxUf].trim().toUpperCase().slice(0, 2) : '';
+    const fallbackState = uf.trim().toUpperCase().slice(0, 2);
+    const state = VALID_BRAZILIAN_UFS.has(colStateRaw)
+      ? colStateRaw
+      : VALID_BRAZILIAN_UFS.has(fallbackState)
+      ? fallbackState
+      : colStateRaw || fallbackState;
     const city = idxCity !== -1 ? cols[idxCity].trim() : '';
     const neighborhood = idxNeigh !== -1 && cols[idxNeigh] ? cols[idxNeigh].trim() : null;
     const address = idxAddr !== -1 && cols[idxAddr] ? cols[idxAddr].trim() : null;

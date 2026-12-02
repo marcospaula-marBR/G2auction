@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "G2Auction — Sincronizador CAIXA (Admin)",
+  "version": "1.0.0",
+  "description": "Extensão administrativa para sincronizar listas CSV oficiais da CAIXA usando a sessão legítima do navegador do operador.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://venda-imoveis.caixa.gov.br/*",
+    "https://*/*",
+    "http://localhost/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Sincronizar CAIXA → G2Auction"
+  }
+}

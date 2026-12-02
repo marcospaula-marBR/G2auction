@@ -628,15 +628,17 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setIsManualSyncOpen(true)}
-              className="px-3.5 py-2 rounded-2xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 transition-all active:scale-95"
-              title="Sincronizar imediatamente com os portais e bancos oficiais"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Sincronizar Agora</span>
-            </button>
+            {canShowAdminSyncTab && (
+              <button
+                type="button"
+                onClick={() => setIsManualSyncOpen(true)}
+                className="px-3.5 py-2 rounded-2xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 transition-all active:scale-95"
+                title="Sincronizar imediatamente com os portais e bancos oficiais"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sincronizar Agora</span>
+              </button>
+            )}
 
             {/* SELETOR DE MODO ADMIN: Quando habilitado no tenant ou usuário administrador */}
             {canShowAdminSyncTab && (
@@ -752,9 +754,11 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 <div
                   key={b.source}
                   title={
-                    isRecent
-                      ? `Base sincronizada recentemente. Clique em "Sincronizar Agora" para atualizar sob demanda.`
-                      : `Base há mais de 48h sem atualização. Clique em "Sincronizar Agora" para atualizar.`
+                    canShowAdminSyncTab
+                      ? isRecent
+                        ? `Base sincronizada recentemente. Clique em "Sincronizar Agora" para atualizar sob demanda.`
+                        : `Base há mais de 48h sem atualização. Clique em "Sincronizar Agora" para atualizar.`
+                      : 'Base oficial monitorada e atualizada periodicamente pela plataforma.'
                   }
                   className="bg-white/75 border border-slate-200/80 px-2.5 py-1 rounded-xl flex items-center gap-1.5"
                 >
@@ -2706,16 +2710,18 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
         onClose={() => setSelectedLocationProperty(null)}
       />
 
-      {/* Modal de Sincronização Manual Sob Demanda */}
-      <ManualSyncModal
-        isOpen={isManualSyncOpen}
-        onClose={() => setIsManualSyncOpen(false)}
-        defaultUf={selectedState || 'SP'}
-        onSyncCompleted={() => {
-          refreshCatalogMetadata();
-          executeSearch(1);
-        }}
-      />
+      {/* Modal de Sincronização Manual Sob Demanda (restrito a gestores/admin) */}
+      {canShowAdminSyncTab && (
+        <ManualSyncModal
+          isOpen={isManualSyncOpen}
+          onClose={() => setIsManualSyncOpen(false)}
+          defaultUf={selectedState || 'SP'}
+          onSyncCompleted={() => {
+            refreshCatalogMetadata();
+            executeSearch(1);
+          }}
+        />
+      )}
 
     </div>
   );

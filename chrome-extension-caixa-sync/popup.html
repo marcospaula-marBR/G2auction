@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sincronizador CAIXA — G2Auction</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      width: 390px;
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      font-size: 12px;
+    }
+    .header {
+      background: #0f172a;
+      color: #fff;
+      padding: 14px 16px;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 800;
+    }
+    .header p {
+      margin: 3px 0 0;
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+    .body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .field label {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: #475569;
+      margin-bottom: 4px;
+    }
+    .input-row {
+      display: flex;
+      gap: 6px;
+    }
+    input, select {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      font-size: 12px;
+      background: #fff;
+      color: #0f172a;
+    }
+    .btn {
+      border: 0;
+      border-radius: 9px;
+      padding: 9px 12px;
+      font-weight: 800;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: #059669; color: #fff; width: 100%; }
+    .btn-primary:hover:not(:disabled) { background: #047857; }
+    .btn-secondary { background: #e2e8f0; color: #0f172a; font-size: 11px; padding: 6px 10px; }
+    .btn-caixa { background: #1e293b; color: #fff; width: 100%; }
+    .alert {
+      border-radius: 9px;
+      padding: 9px 11px;
+      font-size: 11.5px;
+      line-height: 1.4;
+    }
+    .alert-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+    .alert-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .progress-wrap {
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .progress-bar-bg {
+      width: 100%;
+      height: 8px;
+      background: #e2e8f0;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .progress-bar-fill {
+      width: 0%;
+      height: 100%;
+      background: #0284c7;
+      transition: width 0.2s ease;
+    }
+    .log {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 9px;
+      padding: 9px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      max-height: 135px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      line-height: 1.45;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Sincronizador CAIXA (Operador)</h1>
+    <p>Lê a aba oficial aberta da CAIXA e envia direto para a plataforma.</p>
+  </div>
+
+  <div class="body">
+    <div id="tabNotice" class="alert alert-warn hidden">
+      <strong>Aba da CAIXA não detectada.</strong><br />
+      Abra a página oficial de download da CAIXA e recarregue-a normalmente antes de sincronizar.
+      <div style="margin-top: 8px;">
+        <button id="openCaixaBtn" class="btn btn-caixa" type="button">Abrir Página Oficial da CAIXA</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="appUrl">URL da Plataforma</label>
+      <input id="appUrl" type="url" placeholder="https://sua-plataforma.vercel.app" />
+    </div>
+
+    <div class="field">
+      <label for="adminSecret">Chave Admin (ADMIN_SECRET_KEY)</label>
+      <div class="input-row">
+        <input id="adminSecret" type="password" placeholder="Cole sua ADMIN_SECRET_KEY" />
+        <button id="toggleSecretBtn" class="btn btn-secondary" type="button">Ver</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="scopeSelect">Escopo de Sincronização</label>
+      <select id="scopeSelect">
+        <option value="single">UF única selecionada</option>
+        <option value="main">Principais (SP, RJ, MG, PR, RS, SC)</option>
+        <option value="geral">Nacional — Todos os estados (Lista_imoveis_geral.csv)</option>
+      </select>
+    </div>
+
+    <div id="ufRow" class="field">
+      <label for="ufSelect">Estado (UF)</label>
+      <select id="ufSelect"></select>
+    </div>
+
+    <button id="syncBtn" class="btn btn-primary" type="button">Sincronizar com a Plataforma</button>
+
+    <div id="progressWrap" class="progress-wrap">
+      <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;">
+        <span id="progressLabel">Preparando...</span>
+        <span id="progressPct">0%</span>
+      </div>
+      <div class="progress-bar-bg">
+        <div id="progressFill" class="progress-bar-fill"></div>
+      </div>
+    </div>
+
+    <div id="logBox" class="log">Pronto. Configure URL + Chave Admin e abra a página da CAIXA.</div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
