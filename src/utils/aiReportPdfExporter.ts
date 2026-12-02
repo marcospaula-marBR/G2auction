@@ -228,9 +228,24 @@ export function openAiInvestmentReportPdf(report: AiInvestmentReport, tenant: Te
     th, td { border-bottom: 1px solid #e2e8f0; padding: 6px 5px; text-align: left; vertical-align: top; }
     th { background: #f8fafc; font-size: 9px; text-transform: uppercase; color: #475569; font-weight: 800; }
     .footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 9px; color: #64748b; }
+    .print-toolbar { position: sticky; top: 0; z-index: 50; background: #0f172a; color: #fff; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; box-shadow: 0 4px 14px rgba(15,23,42,.18); }
+    .print-toolbar-title { font-size: 11px; font-weight: 800; color: #e2e8f0; }
+    .print-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+    .btn-print { background: #059669; color: #fff; border: 0; border-radius: 8px; padding: 7px 14px; font-size: 11px; font-weight: 800; cursor: pointer; }
+    .btn-print:hover { background: #10b981; }
+    .btn-close { background: #334155; color: #f1f5f9; border: 0; border-radius: 8px; padding: 7px 12px; font-size: 11px; font-weight: 700; cursor: pointer; }
+    .btn-close:hover { background: #475569; }
+    @media print { .no-print { display: none !important; } }
   </style>
 </head>
 <body>
+  <div class="print-toolbar no-print">
+    <span class="print-toolbar-title">Visualização do Relatório — Leia com calma e clique ao lado quando quiser imprimir ou salvar em PDF</span>
+    <div class="print-toolbar-actions">
+      <button type="button" class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button>
+      <button type="button" class="btn-close" onclick="window.close()">Fechar</button>
+    </div>
+  </div>
   <div class="topbar"></div>
   <div class="header">
     <div class="brand">

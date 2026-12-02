@@ -33,7 +33,7 @@ export const Header: React.FC<HeaderProps> = ({
   onApplyUpdate,
   onCheckForUpdate,
   unreadNotifications,
-  version = 'v3.26.0',
+  version = 'v3.26.1',
 }) => {
   const { tenant } = useTenant();
   const { user, signOut } = useAuth();
