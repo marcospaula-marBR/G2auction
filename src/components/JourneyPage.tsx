@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import type { Property } from '../types/auction';
 import { JourneyTimeline, JOURNEY_STEPS, JOURNEY_PHASES } from './JourneyTimeline';
 import type { JourneyStepStatus, JourneyStep } from './JourneyTimeline';
@@ -17,12 +17,14 @@ import { RenovationManager } from './RenovationManager';
 import { WhatsAppSimulator } from './WhatsAppSimulator';
 import { PartnerNetwork } from './PartnerNetwork';
 import { LocationIntelligenceModal } from './LocationIntelligenceModal';
-import { mockParceiros } from '../data/mockParceiros';
+import { useFavorites } from '../config/favorites';
+import { fetchFreshFavoriteProperties } from '../utils/favoritesService';
+import { adaptCatalogItemToProperty } from '../utils/propertyAdapter';
 
 import {
   MapPin, TrendingUp, CheckCircle2,
   Shield, DollarSign, Sparkles, Building2,
-  Scale, Receipt, Printer, RefreshCw, Tag,
+  Scale, Receipt, Printer, RefreshCw, Tag, Heart, FolderPlus,
 } from 'lucide-react';
 import { formatCurrencyBRL } from '../utils/financial';
 import { analyzePropertyWithG2AI } from '../utils/aiEditalEngine';
@@ -39,6 +41,7 @@ interface JourneyPageProps {
   onOpenMaxBid?: (p: Property) => void;
   onNavigateToCatalog?: () => void;
   onNavigateToMap?: () => void;
+  onPromoteToMyProperties?: (p: Property) => void;
 }
 
 // Persiste estado da jornada por imóvel em localStorage
@@ -73,12 +76,43 @@ const RISK_CONFIG = {
 
 export const JourneyPage: React.FC<JourneyPageProps> = ({
   property,
-  availableProperties = [],
+  availableProperties: _availableProperties = [],
   onSelectProperty,
   onOpenMaxBid: _onOpenMaxBid,
   onNavigateToCatalog,
   onNavigateToMap,
+  onPromoteToMyProperties,
 }) => {
+  const { favorites, favoritesCount, isFavorite, toggleFavorite } = useFavorites();
+  const [favoriteJourneyProps, setFavoriteJourneyProps] = useState<Property[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    if (favorites.length === 0) {
+      setFavoriteJourneyProps([]);
+      return;
+    }
+    fetchFreshFavoriteProperties(favorites).then((rows) => {
+      if (!active) return;
+      setFavoriteJourneyProps(rows.map((r, i) => adaptCatalogItemToProperty(r, i)));
+    });
+    return () => {
+      active = false;
+    };
+  }, [favorites]);
+
+  const journeyOptions = useMemo(() => {
+    const map = new Map<string, Property>();
+    for (const fp of favoriteJourneyProps) {
+      if (fp?.id) map.set(fp.id, fp);
+    }
+    if (property?.id && !map.has(property.id)) {
+      map.set(property.id, property);
+    }
+    return Array.from(map.values());
+  }, [favoriteJourneyProps, property]);
+
+  const isCurrentFavorite = isFavorite(property);
   const [stepStatuses, setStepStatuses] = useState<Record<number, JourneyStepStatus>>(
     () => loadJourneyState(property.id)
   );
@@ -213,26 +247,50 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
             </span>
           </div>
 
-          {/* Troca de Imóvel */}
-          {availableProperties.length > 1 && onSelectProperty && (
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">Trocar Imóvel:</span>
+          {/* Seletor enxuto somente Favoritos + Atalho para Meus Imóveis */}
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            <span className="bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-xl text-[10.5px] font-black flex items-center gap-1">
+              <Heart className="w-3 h-3 fill-rose-600 text-rose-600" /> Favoritos ({favoritesCount})
+            </span>
+            {journeyOptions.length > 0 && onSelectProperty && (
               <select
                 value={property.id}
                 onChange={(e) => {
-                  const found = availableProperties.find(p => p.id === e.target.value);
+                  const found = journeyOptions.find((p) => p.id === e.target.value);
                   if (found) onSelectProperty(found);
                 }}
                 className="w-full sm:w-64 bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 rounded-xl px-2.5 py-1.5 focus:outline-none cursor-pointer truncate"
+                title="Alterna apenas entre imóveis favoritados e o imóvel atual"
               >
-                {availableProperties.map(p => (
+                {journeyOptions.map((p) => (
                   <option key={p.id} value={p.id}>
+                    {isFavorite(p) ? '♥ ' : '• '}
                     {p.title} ({p.address.city}/{p.address.state})
                   </option>
                 ))}
               </select>
-            </div>
-          )}
+            )}
+            {!isCurrentFavorite && (
+              <button
+                type="button"
+                onClick={() => toggleFavorite(property)}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold flex items-center gap-1"
+                title="Fixar este imóvel na Minha Jornada"
+              >
+                <Heart className="w-3.5 h-3.5" /> Favoritar
+              </button>
+            )}
+            {onPromoteToMyProperties && (
+              <button
+                type="button"
+                onClick={() => onPromoteToMyProperties(property)}
+                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black flex items-center gap-1.5 shadow-2xs"
+                title="Criar ficha em Meus Imóveis (Livro Caixa, Obra, Propostas)"
+              >
+                <FolderPlus className="w-3.5 h-3.5 text-emerald-400" /> Salvar em Meus Imóveis
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Informações Centrais do Imóvel */}
@@ -625,7 +683,7 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
                 ✕
               </button>
             </div>
-            <PartnerNetwork partners={mockParceiros} />
+            <PartnerNetwork />
           </div>
         </div>
       )}

@@ -228,7 +228,7 @@ export const RenovationManager: React.FC<RenovationManagerProps> = ({ property }
             Cronograma de Reforma — {property.address.neighborhood || property.address.city}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Acompanhamento real isolado para este tenant e imóvel, sem dados fictícios pré-populados.
+            Acompanhamento real isolado para este imóvel em {tenant.brandName}, sem dados fictícios pré-populados.
           </p>
         </div>
 

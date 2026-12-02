@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { X, Mail, Lock, Sparkles, ShieldCheck, AlertCircle, CheckCircle2, User, Briefcase } from 'lucide-react';
+import { X, Mail, Lock, Sparkles, ShieldCheck, AlertCircle, CheckCircle2, User, Briefcase, Phone } from 'lucide-react';
 import { useAuth, type AccountRole } from '../config/auth';
 import { useTenant } from '../config/tenant';
+import { formatBrazilianPhone } from '../utils/phoneMask';
+import { loadInvestorProfile, saveInvestorProfile } from '../utils/tenantWorkspaceService';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -20,6 +22,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const { tenant } = useTenant();
   const {
     isSupabaseConnected,
+    isGoogleAuthEnabled,
     signInWithMagicLink,
     signInWithPassword,
     signUpWithPassword,
@@ -32,6 +35,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const [mode, setMode] = useState<'magic' | 'password'>('magic');
   const [isSignUp, setIsSignUp] = useState(false);
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,6 +54,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
     try {
       if (!isSupabaseConnected) {
         signInDemoLocal(email, name, accountRole, partnerCategory);
+        if (accountRole === 'investor') {
+          const base = loadInvestorProfile(tenant.id, { name, email });
+          await saveInvestorProfile(
+            tenant.id,
+            {
+              ...base,
+              fullName: name.trim() || base.fullName,
+              email: email.trim(),
+              phone: phone.trim(),
+              whatsapp: phone.trim(),
+            },
+            true
+          );
+        }
         onClose();
         return;
       }
@@ -58,7 +76,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
         const res = await signInWithMagicLink(email, accountRole, partnerCategory);
         setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
       } else if (isSignUp) {
-        const res = await signUpWithPassword(email, password, name, accountRole, partnerCategory);
+        const res = await signUpWithPassword(email, password, name, accountRole, partnerCategory, phone);
+        if (res.success && accountRole === 'investor') {
+          const base = loadInvestorProfile(tenant.id, { name, email });
+          await saveInvestorProfile(
+            tenant.id,
+            {
+              ...base,
+              fullName: name.trim() || base.fullName,
+              email: email.trim(),
+              phone: phone.trim(),
+              whatsapp: phone.trim(),
+            },
+            false
+          );
+        }
         setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
       } else {
         const res = await signInWithPassword(email, password);
@@ -214,17 +246,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
 
           <form onSubmit={handleSubmit} className="space-y-3">
             {(!isSupabaseConnected || (mode === 'password' && isSignUp)) && (
-              <div className="space-y-1">
-                <label className="font-bold text-slate-700 block">Seu Nome</label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Ex: Carlos Eduardo"
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3 py-2.5 font-medium"
-                  />
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 block">Nome Completo *</label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      required
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Ex: Carlos Eduardo"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3 py-2.5 font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 block">WhatsApp / Telefone</label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(formatBrazilianPhone(e.target.value))}
+                      placeholder="(11) 99999-9999"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3 py-2.5 font-medium"
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -311,7 +360,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             </button>
           )}
 
-          {isSupabaseConnected && (
+          {isSupabaseConnected && isGoogleAuthEnabled && (
             <>
               <div className="relative flex py-1 items-center">
                 <div className="flex-grow border-t border-slate-200" />
@@ -329,6 +378,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                 <span>Continuar com Google</span>
               </button>
             </>
+          )}
+
+          {isSupabaseConnected && !isGoogleAuthEnabled && (
+            <p className="text-[11px] text-center text-slate-400 pt-1">
+              Acesso disponível via Magic Link ou E-mail e Senha.
+            </p>
           )}
         </div>
       </div>

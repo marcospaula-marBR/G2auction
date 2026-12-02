@@ -4,12 +4,17 @@ import {
   ShieldCheck, Star, Phone, MapPin, UserCheck, Search,
   CreditCard, CheckCircle2, Lock, ArrowRight, X, Clock,
   Briefcase, Percent, Split, Building2, Edit3, Trash2, Ban,
-  Camera, BellRing, MailCheck, Upload,
+  Camera, BellRing, MailCheck, Upload, Mail, MessageCircle,
 } from 'lucide-react';
 import { useTenant } from '../config/tenant';
 import { useAuth } from '../config/auth';
 import { isSupabaseConfigured, supabase } from '../lib/supabaseClient';
 import { formatCurrencyBRL } from '../utils/financial';
+import {
+  formatBrazilianPhone,
+  buildWhatsAppUrl,
+  buildMailtoUrl,
+} from '../utils/phoneMask';
 import {
   fetchPartnersFromSupabase,
   createPartnerInSupabase,
@@ -226,7 +231,7 @@ export const PartnerNetwork: React.FC<PartnerNetworkProps> = ({
       registrationCode: partner.registrationCode || '',
       city: partner.city,
       state: partner.state,
-      phone: partner.phone || '',
+      phone: partner.phone && partner.phone !== '(Não informado)' ? formatBrazilianPhone(partner.phone) : '',
       email: partner.email || '',
       pixKey: partner.pixKey || '',
       specialty: partner.specialty || '',
@@ -967,12 +972,51 @@ export const PartnerNetwork: React.FC<PartnerNetworkProps> = ({
                       </div>
                     </div>
 
-                    {/* Ação & Split Info */}
+                      {/* Ação & Contato Direto (WhatsApp / E-mail) */}
                     <div className="space-y-2.5 pt-3 border-t border-slate-100">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-[11px] text-slate-600 font-semibold">
-                          <Phone className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span>{partner.phone}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          {(() => {
+                            const waHref = buildWhatsAppUrl(
+                              partner.whatsapp || partner.phone,
+                              `Olá ${partner.name}, vi seu perfil na ${tenant.brandName} e gostaria de conversar sobre um imóvel em leilão.`
+                            );
+                            const mailHref = buildMailtoUrl(
+                              partner.email,
+                              `Contato via ${tenant.brandName} — Imóveis em Leilão`
+                            );
+                            return (
+                              <>
+                                {waHref ? (
+                                  <a
+                                    href={waHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold inline-flex items-center gap-1 transition-colors"
+                                    title="Abrir conversa no WhatsApp"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                    <span>{formatBrazilianPhone(partner.whatsapp || partner.phone) || partner.phone}</span>
+                                  </a>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-slate-600 font-semibold px-2 py-1">
+                                    <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                    <span>{partner.phone}</span>
+                                  </span>
+                                )}
+                                {mailHref && (
+                                  <a
+                                    href={mailHref}
+                                    className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 font-bold inline-flex items-center gap-1 transition-colors"
+                                    title={`Enviar e-mail para ${partner.email}`}
+                                  >
+                                    <Mail className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                    <span>E-mail</span>
+                                  </a>
+                                )}
+                              </>
+                            );
+                          })()}
                         </div>
 
                         <button
@@ -1193,11 +1237,11 @@ export const PartnerNetwork: React.FC<PartnerNetworkProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="font-bold text-slate-700 block">WhatsApp para Contato</label>
+                <label className="font-bold text-slate-700 block">WhatsApp / Telefone (máscara automática)</label>
                 <input
-                  type="text"
+                  type="tel"
                   value={newPartnerForm.phone}
-                  onChange={(e) => setNewPartnerForm((p) => ({ ...p, phone: e.target.value }))}
+                  onChange={(e) => setNewPartnerForm((p) => ({ ...p, phone: formatBrazilianPhone(e.target.value) }))}
                   placeholder="(11) 99999-9999"
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-medium"
                 />
@@ -1617,9 +1661,10 @@ export const PartnerNetwork: React.FC<PartnerNetworkProps> = ({
               <div className="space-y-1">
                 <label className="font-bold text-slate-700 block">Telefone / WhatsApp</label>
                 <input
-                  type="text"
+                  type="tel"
                   value={editForm.phone}
-                  onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))}
+                  onChange={(e) => setEditForm((f) => ({ ...f, phone: formatBrazilianPhone(e.target.value) }))}
+                  placeholder="(11) 99999-9999"
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"
                 />
               </div>

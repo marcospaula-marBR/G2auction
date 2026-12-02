@@ -148,11 +148,33 @@ export interface Property {
   minDownPaymentPercentage: number;
 }
 
+export type LedgerEntryType = 'INFLOW' | 'OUTFLOW';
+
+export type LedgerCategory =
+  | 'Aporte de Capital'
+  | 'Venda do Imóvel'
+  | 'Aluguel / Renda'
+  | 'Reembolso / Restituição'
+  | 'Outras Entradas'
+  | 'Arrematação'
+  | 'Comissão Leiloeiro'
+  | 'ITBI'
+  | 'Escritura & Cartório'
+  | 'Honorários Advocatícios'
+  | 'Mão de Obra Reforma'
+  | 'Materiais Reforma'
+  | 'Desocupação'
+  | 'IPTU / Condomínio'
+  | 'Corretagem de Venda'
+  | 'Imposto de Renda'
+  | 'Outros';
+
 export interface LedgerEntry {
   id: string;
   tenantId?: string;
   propertyId: string;
-  category: 'Arrematação' | 'Comissão Leiloeiro' | 'ITBI' | 'Escritura & Cartório' | 'Honorários Advocatícios' | 'Mão de Obra Reforma' | 'Materiais Reforma' | 'Desocupação' | 'IPTU / Condomínio' | 'Outros';
+  type?: LedgerEntryType;
+  category: LedgerCategory;
   amount: number;
   date: string;
   supplier: string;
@@ -160,6 +182,66 @@ export interface LedgerEntry {
   provenance: 'VOICE_REGISTERED' | 'DOCUMENT_EXTRACTED' | 'MANUAL';
   invoiceUrl?: string;
   source?: 'supabase' | 'local';
+}
+
+export type ManagedPropertyStatus =
+  | 'EM_ANALISE'
+  | 'ARREMATADO'
+  | 'EM_REFORMA'
+  | 'A_VENDA'
+  | 'VENDIDO';
+
+export interface ManagedPropertyRecord {
+  id: string;
+  tenantId: string;
+  sourcePropertyId?: string;
+  title: string;
+  address: string;
+  city: string;
+  state: string;
+  neighborhood?: string;
+  bankName?: string;
+  imageUrl?: string;
+  status: ManagedPropertyStatus;
+  acquisitionPrice: number;
+  appraisalValue: number;
+  estimatedMarketPrice: number;
+  renovationEstimate: number;
+  auctionDate?: string;
+  linkedVehicleId?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PropertyProposalNote {
+  id: string;
+  propertyId: string;
+  date: string;
+  kind: 'PROPOSTA' | 'LANCE' | 'VISTORIA' | 'JURIDICO' | 'OBSERVACAO';
+  title: string;
+  amount?: number;
+  counterparty?: string;
+  status?: 'ABERTA' | 'ACEITA' | 'RECUSADA' | 'CONCLUIDA';
+  details?: string;
+}
+
+export interface InvestorProfileRecord {
+  id: string;
+  tenantId: string;
+  userId?: string;
+  fullName: string;
+  documentCode?: string;
+  email: string;
+  phone: string;
+  whatsapp: string;
+  city: string;
+  state: string;
+  avatar?: string;
+  availableCapital: number;
+  riskProfile: 'CONSERVADOR' | 'MODERADO' | 'ARROJADO';
+  targetRoiPct: number;
+  updatedAt: string;
 }
 
 export interface RenovationItem {
@@ -216,6 +298,7 @@ export interface Partner {
   onTimeRate: number;
   trustScore: number; // 0-100
   phone: string;
+  whatsapp?: string;
   avatar: string;
   specialty: string;
   verified?: boolean;

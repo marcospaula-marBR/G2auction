@@ -3,8 +3,7 @@ import { Header } from './components/Header';
 import { AICopilot } from './components/AICopilot';
 import { PropertyDetailModal } from './components/PropertyDetailModal';
 import { MaxBidCalculator } from './components/MaxBidCalculator';
-import { InvestmentLedger } from './components/InvestmentLedger';
-import { RenovationManager } from './components/RenovationManager';
+import { MyPropertiesHub } from './components/MyPropertiesHub';
 import { PartnerNetwork } from './components/PartnerNetwork';
 import { PortfolioDashboard } from './components/PortfolioDashboard';
 import { PropertyReportModal } from './components/PropertyReportModal';
@@ -29,6 +28,8 @@ import {
   createTenantLedgerEntry,
   updateTenantLedgerEntry,
   deleteTenantLedgerEntry,
+  loadManagedProperties,
+  saveManagedProperty,
 } from './utils/tenantWorkspaceService';
 import {
   startPwaUpdateWatcher,
@@ -44,9 +45,9 @@ import {
   scorePropertiesAgainstRadar,
   type UserRadarProfile,
 } from './utils/radarMatchEngine';
-import { Wallet, Wrench, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles } from 'lucide-react';
+import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles } from 'lucide-react';
 
-const APP_VERSION = 'v3.29.0';
+const APP_VERSION = 'v3.30.0';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
@@ -134,8 +135,9 @@ function AppContent() {
     }
   }, [tenant.showIntroSplash]);
 
-  type MainTab = 'imoveis' | 'jornada' | 'partners' | 'ledger' | 'renovation' | 'portfolio';
+  type MainTab = 'imoveis' | 'jornada' | 'partners' | 'meus-imoveis' | 'portfolio';
   const [activeMainTab, setActiveMainTab] = useState<MainTab>('imoveis');
+  const [openManagedPropertyId, setOpenManagedPropertyId] = useState<string | null>(null);
 
   // Modais
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
@@ -226,6 +228,36 @@ function AppContent() {
     setLedgerEntries((prev) => prev.filter((e) => e.id !== entryId));
   };
 
+  const handlePromoteToMyProperties = (prop: Property) => {
+    const existing = loadManagedProperties(tenant.id).find(
+      (m) => m.id === prop.id || m.sourcePropertyId === prop.id
+    );
+    if (!existing) {
+      const now = new Date().toISOString();
+      saveManagedProperty(tenant.id, {
+        id: prop.id,
+        tenantId: tenant.id,
+        sourcePropertyId: prop.id,
+        title: prop.title,
+        address: prop.address.street,
+        city: prop.address.city,
+        state: prop.address.state,
+        neighborhood: prop.address.neighborhood,
+        bankName: prop.bankName,
+        imageUrl: prop.images?.[0],
+        status: 'ARREMATADO',
+        acquisitionPrice: prop.secondAuctionPrice || 0,
+        appraisalValue: prop.appraisalValue || 0,
+        estimatedMarketPrice: prop.estimatedMarketPrice || 0,
+        renovationEstimate: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    setOpenManagedPropertyId(existing ? existing.id : prop.id);
+    setActiveMainTab('meus-imoveis');
+  };
+
   const handleRegisterVoiceExpense = (voiceText: string) => {
     handleAddLedgerEntry({
       propertyId: selectedProperty?.id || properties[0].id,
@@ -243,8 +275,12 @@ function AppContent() {
       { id: 'imoveis', label: 'Imóveis & Mapa', icon: Landmark, visible: true },
       { id: 'jornada', label: 'Minha Jornada', icon: Route, visible: tenant.features.journey, highlight: true },
       { id: 'partners', label: 'Parceiros', icon: Users, visible: tenant.features.partners },
-      { id: 'ledger', label: 'Livro Caixa', icon: Wallet, visible: tenant.features.ledger },
-      { id: 'renovation', label: 'Campo & Obra', icon: Wrench, visible: tenant.features.renovation },
+      {
+        id: 'meus-imoveis',
+        label: 'Meus Imóveis',
+        icon: Building2,
+        visible: tenant.features.ledger || tenant.features.renovation,
+      },
       { id: 'portfolio', label: 'Área do Investidor', icon: PieChart, visible: tenant.features.portfolio },
     ];
     return items.filter((item) => item.visible);
@@ -442,6 +478,7 @@ function AppContent() {
             }}
             onNavigateToCatalog={() => setActiveMainTab('imoveis')}
             onNavigateToMap={() => setActiveMainTab('imoveis')}
+            onPromoteToMyProperties={handlePromoteToMyProperties}
           />
         )}
 
@@ -466,19 +503,17 @@ function AppContent() {
           <PartnerNetwork onPendingCountChange={setPendingPartnersCount} />
         )}
 
-        {activeMainTab === 'ledger' && selectedProperty && (
-          <InvestmentLedger
-            property={selectedProperty}
-            entries={ledgerEntries}
-            onAddEntry={handleAddLedgerEntry}
-            onUpdateEntry={handleUpdateLedgerEntry}
-            onDeleteEntry={handleDeleteLedgerEntry}
+        {activeMainTab === 'meus-imoveis' && (
+          <MyPropertiesHub
+            catalogProperties={properties}
+            selectedCatalogProperty={selectedProperty}
+            ledgerEntries={ledgerEntries}
+            onAddLedgerEntry={handleAddLedgerEntry}
+            onUpdateLedgerEntry={handleUpdateLedgerEntry}
+            onDeleteLedgerEntry={handleDeleteLedgerEntry}
             onOpenVoiceModal={() => setIsCopilotOpen(true)}
+            initialOpenPropertyId={openManagedPropertyId}
           />
-        )}
-
-        {activeMainTab === 'renovation' && selectedProperty && (
-          <RenovationManager property={selectedProperty} />
         )}
 
         {activeMainTab === 'portfolio' && (

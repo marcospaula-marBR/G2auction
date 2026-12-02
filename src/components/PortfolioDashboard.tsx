@@ -1,8 +1,18 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import type { Property, UserProfile, LedgerEntry } from '../types/auction';
+import type { Property, UserProfile, LedgerEntry, InvestorProfileRecord } from '../types/auction';
 import { formatCurrencyBRL } from '../utils/financial';
 import { useTenant } from '../config/tenant';
 import { useAuth } from '../config/auth';
+import {
+  formatBrazilianPhone,
+  buildWhatsAppUrl,
+  buildMailtoUrl,
+} from '../utils/phoneMask';
+import {
+  compressImageFileToDataUrl,
+  loadInvestorProfile,
+  saveInvestorProfile,
+} from '../utils/tenantWorkspaceService';
 import {
   convertBrlToQuotas,
   convertQuotasToBrl,
@@ -66,6 +76,11 @@ import {
   AlertTriangle,
   Edit3,
   Trash2,
+  User,
+  Camera,
+  Phone,
+  Mail,
+  MessageCircle,
 } from 'lucide-react';
 import {
   BarChart,
@@ -86,7 +101,7 @@ interface PortfolioDashboardProps {
   ledgerEntries?: LedgerEntry[];
 }
 
-type InvestorSubTab = 'operacoes' | 'simulador' | 'extrato' | 'governanca' | 'gestao';
+type InvestorSubTab = 'operacoes' | 'simulador' | 'extrato' | 'governanca' | 'cadastro' | 'gestao';
 type VehicleFilter = 'ALL' | 'SINGLE_ASSET' | 'MULTI_ASSET_POOL';
 
 const STAGE_LABELS: Record<InvestmentVehicle['stage'], string> = {
@@ -128,6 +143,15 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
   const [documents, setDocuments] = useState<VehicleDocument[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [syncedFromCloud, setSyncedFromCloud] = useState<boolean>(false);
+  const [investorProfile, setInvestorProfile] = useState<InvestorProfileRecord>(() =>
+    loadInvestorProfile(tenant.id, user)
+  );
+  const [savingInvestorProfile, setSavingInvestorProfile] = useState<boolean>(false);
+  const [investorProfileSavedMsg, setInvestorProfileSavedMsg] = useState<string>('');
+
+  useEffect(() => {
+    setInvestorProfile(loadInvestorProfile(tenant.id, user));
+  }, [tenant.id, user]);
 
   // Drawer inline de Intenção de Aporte em Cotas
   const [selectedVehicle, setSelectedVehicle] = useState<InvestmentVehicle | null>(null);
@@ -932,6 +956,7 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
             { id: 'simulador', label: 'Simulador de Cotas & Taxas', icon: Calculator },
             { id: 'extrato', label: 'Extrato & Rateio', icon: PieChartIcon },
             { id: 'governanca', label: 'Governança & IR', icon: FileText },
+            { id: 'cadastro', label: 'Meu Cadastro', icon: User },
             ...(canManageQuotas
               ? [
                   {
@@ -1713,6 +1738,270 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* ABA 4B: MEU CADASTRO DO INVESTIDOR (POR EMPRESA) */}
+      {subTab === 'cadastro' && (
+        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h2 className="text-lg font-black text-slate-900">
+                Cadastro do Investidor · {tenant.brandName}
+              </h2>
+              <p className="text-slate-500 text-xs mt-0.5">
+                Mantenha sua foto, documentos, WhatsApp, e-mail e perfil de aporte atualizados para recebimento de propostas e chamadas de capital.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {buildWhatsAppUrl(investorProfile.whatsapp || investorProfile.phone) && (
+                <a
+                  href={buildWhatsAppUrl(investorProfile.whatsapp || investorProfile.phone) || '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold flex items-center gap-1.5"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Abrir WhatsApp</span>
+                </a>
+              )}
+              {buildMailtoUrl(investorProfile.email) && (
+                <a
+                  href={buildMailtoUrl(investorProfile.email) || '#'}
+                  className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 font-bold flex items-center gap-1.5"
+                >
+                  <Mail className="w-3.5 h-3.5 text-sky-600" />
+                  <span>Enviar E-mail</span>
+                </a>
+              )}
+            </div>
+          </div>
+
+          {investorProfileSavedMsg && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-2.5 rounded-2xl font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{investorProfileSavedMsg}</span>
+            </div>
+          )}
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingInvestorProfile(true);
+              setInvestorProfileSavedMsg('');
+              try {
+                const saved = await saveInvestorProfile(tenant.id, investorProfile, user?.isDemoSession);
+                setInvestorProfile(saved);
+                setInvestorProfileSavedMsg(`Cadastro de investidor salvo com sucesso em ${tenant.brandName}!`);
+                setTimeout(() => setInvestorProfileSavedMsg(''), 4000);
+              } finally {
+                setSavingInvestorProfile(false);
+              }
+            }}
+            className="space-y-4"
+          >
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center gap-4">
+              {investorProfile.avatar ? (
+                <img
+                  src={investorProfile.avatar}
+                  alt={investorProfile.fullName || 'Investidor'}
+                  className="w-16 h-16 rounded-2xl object-cover border border-slate-300 bg-white shrink-0"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-2xl bg-slate-200 text-slate-500 flex items-center justify-center shrink-0">
+                  <User className="w-7 h-7" />
+                </div>
+              )}
+              <div className="flex-1 space-y-2">
+                <span className="font-black text-slate-900 block">Foto de Perfil do Investidor</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer inline-flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{investorProfile.avatar ? 'Alterar Foto' : 'Enviar Foto'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          const dataUrl = await compressImageFileToDataUrl(file, 256, 0.82);
+                          setInvestorProfile((p) => ({ ...p, avatar: dataUrl }));
+                        } catch {
+                          // ignore invalid file
+                        }
+                      }}
+                    />
+                  </label>
+                  {investorProfile.avatar && (
+                    <button
+                      type="button"
+                      onClick={() => setInvestorProfile((p) => ({ ...p, avatar: '' }))}
+                      className="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold"
+                    >
+                      Remover Foto
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 block">Nome Completo *</label>
+                <input
+                  required
+                  type="text"
+                  value={investorProfile.fullName}
+                  onChange={(e) => setInvestorProfile((p) => ({ ...p, fullName: e.target.value }))}
+                  placeholder="Seu nome completo"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 block">CPF / CNPJ</label>
+                <input
+                  type="text"
+                  value={investorProfile.documentCode || ''}
+                  onChange={(e) => setInvestorProfile((p) => ({ ...p, documentCode: e.target.value }))}
+                  placeholder="000.000.000-00"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-medium"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 block">E-mail Principal *</label>
+                <input
+                  required
+                  type="email"
+                  value={investorProfile.email}
+                  onChange={(e) => setInvestorProfile((p) => ({ ...p, email: e.target.value }))}
+                  placeholder="investidor@email.com"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-medium"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 block">Telefone (com DDD)</label>
+                <div className="relative">
+                  <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="tel"
+                    value={investorProfile.phone}
+                    onChange={(e) =>
+                      setInvestorProfile((p) => ({ ...p, phone: formatBrazilianPhone(e.target.value) }))
+                    }
+                    placeholder="(11) 99999-9999"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-8 pr-3 py-2.5 font-medium"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 block">WhatsApp (para contato rápido)</label>
+                <input
+                  type="tel"
+                  value={investorProfile.whatsapp}
+                  onChange={(e) =>
+                    setInvestorProfile((p) => ({ ...p, whatsapp: formatBrazilianPhone(e.target.value) }))
+                  }
+                  placeholder="(11) 99999-9999"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-medium"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-2 space-y-1">
+                  <label className="font-bold text-slate-700 block">Cidade</label>
+                  <input
+                    type="text"
+                    value={investorProfile.city}
+                    onChange={(e) => setInvestorProfile((p) => ({ ...p, city: e.target.value }))}
+                    placeholder="São Paulo"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-medium"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 block">UF</label>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    value={investorProfile.state}
+                    onChange={(e) =>
+                      setInvestorProfile((p) => ({ ...p, state: e.target.value.toUpperCase() }))
+                    }
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold uppercase"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 block">Capital Disponível para Leilões (R$)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={investorProfile.availableCapital}
+                  onChange={(e) =>
+                    setInvestorProfile((p) => ({
+                      ...p,
+                      availableCapital: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-black"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 block">Perfil de Investimento</label>
+                <select
+                  value={investorProfile.riskProfile}
+                  onChange={(e) =>
+                    setInvestorProfile((p) => ({
+                      ...p,
+                      riskProfile: e.target.value as InvestorProfileRecord['riskProfile'],
+                    }))
+                  }
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold"
+                >
+                  <option value="CONSERVADOR">Conservador (Foco em desocupados/renda)</option>
+                  <option value="MODERADO">Moderado (Revenda / Flip equilibrado)</option>
+                  <option value="ARROJADO">Arrojado (Alto deságio e judicial)</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 block">Meta de ROI (%)</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={200}
+                  value={investorProfile.targetRoiPct}
+                  onChange={(e) =>
+                    setInvestorProfile((p) => ({
+                      ...p,
+                      targetRoiPct: Math.max(1, Number(e.target.value) || 25),
+                    }))
+                  }
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-black"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2">
+              <button
+                type="submit"
+                disabled={savingInvestorProfile}
+                className="px-6 py-3 rounded-xl text-white font-black text-xs shadow-sm hover:opacity-95 disabled:opacity-50"
+                style={{ backgroundColor: tenant.primaryColor }}
+              >
+                {savingInvestorProfile ? 'Salvando...' : 'Salvar Cadastro do Investidor'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

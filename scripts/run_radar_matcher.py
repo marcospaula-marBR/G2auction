@@ -62,7 +62,7 @@ def generate_ai_summary_gemini(profile: dict[str, Any], prop: dict[str, Any], ma
         f"desconto {prop.get('discount_percentage')}%, financiamento: {prop.get('accepts_financing')}, ocupação: {prop.get('occupancy_status')}."
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key={api_key}"
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"maxOutputTokens": 120, "temperature": 0.3},
@@ -225,7 +225,10 @@ def is_email_configured() -> bool:
     return has_smtp or has_resend
 
 
-def build_matches_html(matches: list[dict[str, Any]]) -> tuple[str, str]:
+def build_matches_html(
+    matches: list[dict[str, Any]],
+    brand_name: str = "ArremateOS",
+) -> tuple[str, str]:
     items = []
     for m in matches[:8]:
         p = m["prop"]
@@ -258,18 +261,27 @@ def build_matches_html(matches: list[dict[str, Any]]) -> tuple[str, str]:
             f"</li>"
         )
     items_html = "".join(items)
-    subject = f"Radar IA: {len(matches)} novas oportunidades para o seu perfil"
-    html = f"<h2>Radar IA — Novas Oportunidades Compatíveis</h2><ul>{items_html}</ul>"
+    safe_brand = html_lib.escape(brand_name or "ArremateOS")
+    subject = f"[{brand_name or 'ArremateOS'}] Radar IA: {len(matches)} novas oportunidades para o seu perfil"
+    html = f"<h2>{safe_brand} • Radar IA — Novas Oportunidades Compatíveis</h2><ul>{items_html}</ul>"
     return subject, html
 
 
-def send_smtp_email(to_email: str, subject: str, html: str, text_fallback: str = "") -> tuple[bool, str]:
+def send_smtp_email(
+    to_email: str,
+    subject: str,
+    html: str,
+    text_fallback: str = "",
+    brand_name: str = "ArremateOS",
+    reply_to: str = "",
+) -> tuple[bool, str]:
     smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
     smtp_port = int((os.getenv("SMTP_PORT", "587") or "587").strip())
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_pass = "".join(os.getenv("SMTP_PASS", "").split())
     from_email = os.getenv("SMTP_FROM_EMAIL", smtp_user).strip() or smtp_user
-    from_name = os.getenv("SMTP_FROM_NAME", "G2 Auction • Radar IA").strip() or "G2 Auction • Radar IA"
+    clean_brand = (brand_name or "").strip() or "ArremateOS"
+    from_name = f"{clean_brand} • Radar IA"
 
     if not smtp_user or not smtp_pass or not to_email:
         return False, "SMTP_USER ou SMTP_PASS não configurado no .env."
@@ -277,9 +289,11 @@ def send_smtp_email(to_email: str, subject: str, html: str, text_fallback: str =
     msg = MIMEMultipart("alternative")
     msg["From"] = formataddr((from_name, from_email))
     msg["To"] = to_email
+    if reply_to and "@" in reply_to:
+        msg["Reply-To"] = reply_to
     msg["Subject"] = subject
 
-    plain = text_fallback or "Novas oportunidades do Radar IA G2 Auction. Abra a versão HTML deste e-mail para ver os detalhes."
+    plain = text_fallback or f"Novas oportunidades do Radar IA {clean_brand}. Abra a versão HTML deste e-mail para ver os detalhes."
     msg.attach(MIMEText(plain, "plain", "utf-8"))
     msg.attach(MIMEText(html, "html", "utf-8"))
 
@@ -310,20 +324,31 @@ def send_smtp_email(to_email: str, subject: str, html: str, text_fallback: str =
         return False, err
 
 
-def send_resend_email(to_email: str, matches: list[dict[str, Any]]) -> bool:
+def send_resend_email(
+    to_email: str,
+    matches: list[dict[str, Any]],
+    brand_name: str = "ArremateOS",
+    reply_to: str = "",
+) -> bool:
     api_key = os.getenv("RESEND_API_KEY", "").strip()
-    from_email = os.getenv("RESEND_FROM_EMAIL", "Radar IA <onboarding@resend.dev>").strip()
+    base_from = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev").strip()
+    sender_addr = base_from.split("<")[-1].rstrip(">").strip() if "<" in base_from else base_from
+    clean_brand = (brand_name or "").strip() or "ArremateOS"
+    from_email = f"{clean_brand} - Radar IA <{sender_addr}>"
     if not api_key or not to_email:
         return False
 
-    subject, html = build_matches_html(matches)
+    subject, html = build_matches_html(matches, brand_name=clean_brand)
 
-    payload = json.dumps({
+    body_dict: dict[str, Any] = {
         "from": from_email,
         "to": [to_email],
         "subject": subject,
         "html": html,
-    }).encode("utf-8")
+    }
+    if reply_to and "@" in reply_to:
+        body_dict["reply_to"] = reply_to
+    payload = json.dumps(body_dict).encode("utf-8")
 
     try:
         req = urllib.request.Request(
@@ -339,9 +364,15 @@ def send_resend_email(to_email: str, matches: list[dict[str, Any]]) -> bool:
         return False
 
 
-def send_alert_email(to_email: str, matches: list[dict[str, Any]]) -> bool:
+def send_alert_email(
+    to_email: str,
+    matches: list[dict[str, Any]],
+    brand_name: str = "ArremateOS",
+    reply_to: str = "",
+) -> bool:
+    clean_brand = (brand_name or "").strip() or "ArremateOS"
     if os.getenv("SMTP_USER", "").strip() and os.getenv("SMTP_PASS", "").strip():
-        subject, html = build_matches_html(matches)
+        subject, html = build_matches_html(matches, brand_name=clean_brand)
         plain_lines = []
         for m in matches[:8]:
             p = m["prop"]
@@ -355,10 +386,17 @@ def send_alert_email(to_email: str, matches: list[dict[str, Any]]) -> bool:
                 f"({format_brl(float(p.get('current_minimum_value') or 0))}, "
                 f"{p.get('discount_percentage')}% desc.){extra}: {m['summary']}"
             )
-        ok, _ = send_smtp_email(to_email, subject, html, text_fallback="\n".join(plain_lines))
+        ok, _ = send_smtp_email(
+            to_email,
+            subject,
+            html,
+            text_fallback="\n".join(plain_lines),
+            brand_name=clean_brand,
+            reply_to=reply_to,
+        )
         return ok
     if os.getenv("RESEND_API_KEY", "").strip():
-        return send_resend_email(to_email, matches)
+        return send_resend_email(to_email, matches, brand_name=clean_brand, reply_to=reply_to)
     return False
 
 
@@ -368,7 +406,14 @@ def run_radar_matcher(dry_run: bool = False) -> dict[str, int]:
 
     try:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        cur.execute("SELECT * FROM public.user_alert_profiles WHERE active = TRUE;")
+        cur.execute("""
+            SELECT p.*,
+                   COALESCE(NULLIF(trim(t.brand_name), ''), 'ArremateOS') AS tenant_brand_name,
+                   COALESCE(trim(t.support_email), '') AS tenant_support_email
+            FROM public.user_alert_profiles p
+            LEFT JOIN public.tenants t ON t.id = p.tenant_id
+            WHERE p.active = TRUE;
+        """)
         profiles = cur.fetchall()
         stats["profiles_checked"] = len(profiles)
 
@@ -456,12 +501,17 @@ def run_radar_matcher(dry_run: bool = False) -> dict[str, int]:
                     dispatched_channels.append("TELEGRAM")
                     stats["telegram_sent"] += 1
 
-            # Busca e-mail do auth.users caso SMTP (Gmail) ou Resend esteja configurado
+            # Busca e-mail do auth.users e dispara usando marca + Reply-To da empresa (tenant)
             if prof.get("notify_email") and is_email_configured():
                 cur.execute("SELECT email FROM auth.users WHERE id = %s;", (user_id,))
                 u_row = cur.fetchone()
                 if u_row and u_row.get("email"):
-                    if send_alert_email(u_row["email"], top_matches):
+                    if send_alert_email(
+                        u_row["email"],
+                        top_matches,
+                        brand_name=prof.get("tenant_brand_name") or "ArremateOS",
+                        reply_to=prof.get("tenant_support_email") or "",
+                    ):
                         dispatched_channels.append("EMAIL")
                         stats["emails_sent"] += 1
 

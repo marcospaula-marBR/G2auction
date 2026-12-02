@@ -47,7 +47,7 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
     }
   };
 
-  const isWhiteLabelMode = !tenant.showLogo;
+  const isWhiteLabelMode = tenant.slug === 'whitelabel';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
@@ -101,16 +101,16 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
                 onClick={() => applyPreset('whitelabel')}
                 className={`p-3.5 rounded-2xl border-2 text-left transition-all ${
                   isWhiteLabelMode
-                    ? 'border-blue-600 bg-blue-50/70'
+                    ? 'border-sky-600 bg-sky-50/70'
                     : 'border-slate-200 bg-white hover:border-slate-300'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-black text-slate-900 text-xs">Modo White-Label (Sem Logo)</span>
-                  <EyeOff className="w-4 h-4 text-blue-600" />
+                  <span className="font-black text-slate-900 text-xs">Marca Padrão White-Label (ArremateOS)</span>
+                  <Eye className="w-4 h-4 text-sky-600" />
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Visual neutro, sem logotipos de terceiros e sem splash inicial. Ideal para venda B2B.
+                  Identidade neutra própria da plataforma com logotipo ArremateOS, pronta para comercialização B2B.
                 </p>
               </button>
 
@@ -123,11 +123,11 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-black text-slate-900 text-xs">Marca Padrão (G2 AUCTION)</span>
-                  <Eye className="w-4 h-4 text-orange-600" />
+                  <span className="font-black text-slate-900 text-xs">Licenciado: G2 AUCTION</span>
+                  <EyeOff className="w-4 h-4 text-orange-600" />
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Exibe logotipo oficial, paleta laranja e tela de apresentação.
+                  Exemplo de empresa licenciada com logotipo G2, paleta laranja e tela de apresentação.
                 </p>
               </button>
             </div>
@@ -136,7 +136,7 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
           {/* Identidade do Tenant */}
           <div className="space-y-4">
             <h3 className="font-black text-slate-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-              <Building2 className="w-4 h-4 text-slate-500" /> Identidade Visual do Licenciado (Tenant)
+              <Building2 className="w-4 h-4 text-slate-500" /> Identidade Visual da Empresa Licenciada
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -304,7 +304,7 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
           {/* Feature Flags */}
           <div className="space-y-3 pt-2 border-t border-slate-100">
             <h3 className="font-black text-slate-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-              <Sliders className="w-4 h-4 text-slate-500" /> Módulos Habilitados para este Tenant
+              <Sliders className="w-4 h-4 text-slate-500" /> Módulos Habilitados para esta Empresa
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {FEATURE_LABELS.map((feat) => (

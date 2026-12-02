@@ -1,5 +1,123 @@
 import { supabase } from '../lib/supabaseClient';
-import type { LedgerEntry, RenovationItem, RenovationPhoto } from '../types/auction';
+import type {
+  LedgerCategory,
+  LedgerEntry,
+  LedgerEntryType,
+  ManagedPropertyRecord,
+  PropertyProposalNote,
+  InvestorProfileRecord,
+  RenovationItem,
+  RenovationPhoto,
+} from '../types/auction';
+
+export const LEDGER_INFLOW_CATEGORIES: LedgerCategory[] = [
+  'Aporte de Capital',
+  'Venda do Imóvel',
+  'Aluguel / Renda',
+  'Reembolso / Restituição',
+  'Outras Entradas',
+];
+
+export const LEDGER_OUTFLOW_CATEGORIES: LedgerCategory[] = [
+  'Arrematação',
+  'Comissão Leiloeiro',
+  'ITBI',
+  'Escritura & Cartório',
+  'Honorários Advocatícios',
+  'Mão de Obra Reforma',
+  'Materiais Reforma',
+  'Desocupação',
+  'IPTU / Condomínio',
+  'Corretagem de Venda',
+  'Imposto de Renda',
+  'Outros',
+];
+
+const INFLOW_SET = new Set<string>(LEDGER_INFLOW_CATEGORIES);
+
+export function isInflowCategory(category: string): boolean {
+  return INFLOW_SET.has(category);
+}
+
+export function resolveLedgerEntryType(entry: Pick<LedgerEntry, 'type' | 'category'>): LedgerEntryType {
+  if (entry.type === 'INFLOW' || entry.type === 'OUTFLOW') return entry.type;
+  return isInflowCategory(entry.category) ? 'INFLOW' : 'OUTFLOW';
+}
+
+export interface LedgerFinancialSummary {
+  totalInflows: number;
+  totalOutflows: number;
+  netBalance: number;
+  totalCapitalContributed: number;
+  totalSalesRevenue: number;
+  renovationSpent: number;
+  renovationRemaining: number;
+  isRenovationOverBudget: boolean;
+  realizedProfit: number | null;
+  realizedRoiPct: number | null;
+}
+
+const roundCents = (n: number) => Math.round(n * 100) / 100;
+
+export function computeLedgerFinancialSummary(
+  entries: LedgerEntry[],
+  renovationEstimate: number = 0
+): LedgerFinancialSummary {
+  let totalInflows = 0;
+  let totalOutflows = 0;
+  let totalCapitalContributed = 0;
+  let totalSalesRevenue = 0;
+  let renovationSpent = 0;
+
+  for (const e of entries || []) {
+    const val = Math.max(0, Number(e.amount) || 0);
+    const kind = resolveLedgerEntryType(e);
+    if (kind === 'INFLOW') {
+      totalInflows += val;
+      if (e.category === 'Aporte de Capital') {
+        totalCapitalContributed += val;
+      } else if (e.category === 'Venda do Imóvel' || e.category === 'Aluguel / Renda') {
+        totalSalesRevenue += val;
+      }
+    } else {
+      totalOutflows += val;
+      if (e.category === 'Mão de Obra Reforma' || e.category === 'Materiais Reforma') {
+        renovationSpent += val;
+      }
+    }
+  }
+
+  totalInflows = roundCents(totalInflows);
+  totalOutflows = roundCents(totalOutflows);
+  totalCapitalContributed = roundCents(totalCapitalContributed);
+  totalSalesRevenue = roundCents(totalSalesRevenue);
+  renovationSpent = roundCents(renovationSpent);
+
+  const est = Math.max(0, Number(renovationEstimate) || 0);
+  const netBalance = roundCents(totalInflows - totalOutflows);
+  const renovationRemaining = roundCents(est - renovationSpent);
+  const isRenovationOverBudget = est > 0 && renovationSpent > est;
+
+  const realizedProfit =
+    totalSalesRevenue > 0 ? roundCents(totalSalesRevenue - totalOutflows) : null;
+  const realizedRoiPct =
+    totalSalesRevenue > 0 && totalOutflows > 0
+      ? roundCents(((totalSalesRevenue - totalOutflows) / totalOutflows) * 100)
+      : null;
+
+  return {
+    totalInflows,
+    totalOutflows,
+    netBalance,
+    totalCapitalContributed,
+    totalSalesRevenue,
+    renovationSpent,
+    renovationRemaining,
+    isRenovationOverBudget,
+    realizedProfit,
+    realizedRoiPct,
+  };
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -86,11 +204,13 @@ export async function compressImageFileToDataUrl(
 // LIVRO CAIXA MULTI-TENANT
 // =====================================================================
 function mapDbLedgerRow(row: any): LedgerEntry {
+  const category = (row.category || 'Outros') as LedgerEntry['category'];
   return {
     id: String(row.id),
     tenantId: row.tenant_id || undefined,
     propertyId: String(row.property_id),
-    category: (row.category || 'Outros') as LedgerEntry['category'],
+    type: isInflowCategory(category) ? 'INFLOW' : 'OUTFLOW',
+    category,
     amount: Number(row.amount || 0),
     date: String(row.entry_date || new Date().toISOString().split('T')[0]),
     supplier: String(row.supplier || ''),
@@ -141,13 +261,15 @@ export async function createTenantLedgerEntry(
   userId?: string,
   isDemoSession?: boolean
 ): Promise<LedgerEntry> {
+  const resolvedType = resolveLedgerEntryType(entry);
   const cleanEntry: LedgerEntry = {
     ...entry,
     id: genLocalId('led'),
     tenantId,
+    type: resolvedType,
     amount: Math.max(0, Number(entry.amount) || 0),
     date: entry.date || new Date().toISOString().split('T')[0],
-    supplier: entry.supplier?.trim() || 'Fornecedor Direto',
+    supplier: entry.supplier?.trim() || 'Lançamento Direto',
     description: entry.description.trim(),
     source: 'local',
   };
@@ -192,8 +314,9 @@ export async function updateTenantLedgerEntry(
   const updated: LedgerEntry = {
     ...entry,
     tenantId,
+    type: resolveLedgerEntryType(entry),
     amount: Math.max(0, Number(entry.amount) || 0),
-    supplier: entry.supplier?.trim() || 'Fornecedor Direto',
+    supplier: entry.supplier?.trim() || 'Lançamento Direto',
     description: entry.description.trim(),
   };
 
@@ -544,4 +667,176 @@ export async function deleteTenantRenovationPhoto(
     localKey,
     current.filter((p) => p.id !== photoId)
   );
+}
+
+// =====================================================================
+// ESTIMATIVA DE REFORMA EDITÁVEL (FALLBACK POR EMPRESA + IMÓVEL)
+// =====================================================================
+function getRenovationEstimateStorageKey(tenantId: string, propertyId: string): string {
+  return `g2_wl_reno_est_${tenantId || 'default'}_${propertyId || 'default'}`;
+}
+
+export function loadPropertyRenovationEstimate(
+  tenantId: string,
+  propertyId: string,
+  defaultValue: number
+): number {
+  const stored = readJsonStorage<number | null>(
+    getRenovationEstimateStorageKey(tenantId, propertyId),
+    null
+  );
+  return typeof stored === 'number' && Number.isFinite(stored) && stored >= 0 ? stored : defaultValue;
+}
+
+export function savePropertyRenovationEstimate(
+  tenantId: string,
+  propertyId: string,
+  value: number
+): number {
+  const clean = Math.max(0, Math.round((Number(value) || 0) * 100) / 100);
+  writeJsonStorage(getRenovationEstimateStorageKey(tenantId, propertyId), clean);
+  return clean;
+}
+
+// =====================================================================
+// MEUS IMÓVEIS (FICHAS DE IMÓVEIS ARREMATADOS / EM GESTÃO POR EMPRESA)
+// =====================================================================
+function getManagedPropertiesKey(tenantId: string): string {
+  return `g2_wl_managed_props_${tenantId || 'default'}`;
+}
+
+export function loadManagedProperties(tenantId: string): ManagedPropertyRecord[] {
+  return readJsonStorage<ManagedPropertyRecord[]>(getManagedPropertiesKey(tenantId), []);
+}
+
+export function saveManagedProperty(
+  tenantId: string,
+  record: ManagedPropertyRecord
+): ManagedPropertyRecord[] {
+  const current = loadManagedProperties(tenantId);
+  const clean: ManagedPropertyRecord = {
+    ...record,
+    tenantId,
+    updatedAt: new Date().toISOString(),
+  };
+  const exists = current.some((p) => p.id === clean.id);
+  const next = exists ? current.map((p) => (p.id === clean.id ? clean : p)) : [clean, ...current];
+  writeJsonStorage(getManagedPropertiesKey(tenantId), next);
+  return next;
+}
+
+export function deleteManagedProperty(
+  tenantId: string,
+  propertyId: string
+): ManagedPropertyRecord[] {
+  const next = loadManagedProperties(tenantId).filter((p) => p.id !== propertyId);
+  writeJsonStorage(getManagedPropertiesKey(tenantId), next);
+  return next;
+}
+
+// =====================================================================
+// PROPOSTAS, LANCES & HISTÓRICO DE CADA IMÓVEL (POR EMPRESA)
+// =====================================================================
+function getProposalsKey(tenantId: string, propertyId: string): string {
+  return `g2_wl_prop_notes_${tenantId || 'default'}_${propertyId || 'default'}`;
+}
+
+export function loadPropertyProposals(
+  tenantId: string,
+  propertyId: string
+): PropertyProposalNote[] {
+  return readJsonStorage<PropertyProposalNote[]>(getProposalsKey(tenantId, propertyId), []);
+}
+
+export function savePropertyProposal(
+  tenantId: string,
+  propertyId: string,
+  item: Omit<PropertyProposalNote, 'id' | 'propertyId'> & { id?: string }
+): PropertyProposalNote[] {
+  const current = loadPropertyProposals(tenantId, propertyId);
+  const clean: PropertyProposalNote = {
+    ...item,
+    id: item.id || genLocalId('note'),
+    propertyId,
+  };
+  const exists = current.some((x) => x.id === clean.id);
+  const next = exists ? current.map((x) => (x.id === clean.id ? clean : x)) : [clean, ...current];
+  writeJsonStorage(getProposalsKey(tenantId, propertyId), next);
+  return next;
+}
+
+export function deletePropertyProposal(
+  tenantId: string,
+  propertyId: string,
+  noteId: string
+): PropertyProposalNote[] {
+  const next = loadPropertyProposals(tenantId, propertyId).filter((x) => x.id !== noteId);
+  writeJsonStorage(getProposalsKey(tenantId, propertyId), next);
+  return next;
+}
+
+// =====================================================================
+// CADASTRO DO INVESTIDOR (POR EMPRESA + USUÁRIO)
+// =====================================================================
+function getInvestorProfileKey(tenantId: string, userId?: string): string {
+  return `g2_wl_investor_profile_${tenantId || 'default'}_${userId || 'anon'}`;
+}
+
+export function loadInvestorProfile(
+  tenantId: string,
+  user?: { id?: string; name?: string; email?: string } | null
+): InvestorProfileRecord {
+  const stored = readJsonStorage<Partial<InvestorProfileRecord> | null>(
+    getInvestorProfileKey(tenantId, user?.id),
+    null
+  );
+  return {
+    id: stored?.id || `inv-${user?.id || 'local'}`,
+    tenantId,
+    userId: user?.id,
+    fullName: stored?.fullName || user?.name || '',
+    documentCode: stored?.documentCode || '',
+    email: stored?.email || user?.email || '',
+    phone: stored?.phone || '',
+    whatsapp: stored?.whatsapp || '',
+    city: stored?.city || '',
+    state: stored?.state || 'SP',
+    avatar: stored?.avatar || '',
+    availableCapital: Number(stored?.availableCapital ?? 500000),
+    riskProfile: stored?.riskProfile || 'MODERADO',
+    targetRoiPct: Number(stored?.targetRoiPct ?? 25),
+    updatedAt: stored?.updatedAt || new Date().toISOString(),
+  };
+}
+
+export async function saveInvestorProfile(
+  tenantId: string,
+  profile: InvestorProfileRecord,
+  isDemoSession?: boolean
+): Promise<InvestorProfileRecord> {
+  const clean: InvestorProfileRecord = {
+    ...profile,
+    tenantId,
+    state: (profile.state || 'SP').toUpperCase().slice(0, 2),
+    updatedAt: new Date().toISOString(),
+  };
+  writeJsonStorage(getInvestorProfileKey(tenantId, profile.userId), clean);
+
+  if (supabase && !isDemoSession && profile.userId) {
+    try {
+      await supabase.auth.updateUser({
+        data: {
+          full_name: clean.fullName,
+          phone: clean.phone,
+          whatsapp: clean.whatsapp,
+          city: clean.city,
+          state: clean.state,
+        },
+      });
+    } catch {
+      // ignore metadata sync errors
+    }
+  }
+
+  return clean;
 }

@@ -32,13 +32,13 @@ export const TENANT_PRESETS: Record<'whitelabel' | 'g2', TenantConfig> = {
   whitelabel: {
     id: '00000000-0000-4000-8000-000000000001',
     slug: 'whitelabel',
-    brandName: 'Auction OS',
-    tagline: 'Inteligência em Leilões Imobiliários',
-    logoUrl: null,
-    showLogo: false,
+    brandName: 'ArremateOS',
+    tagline: 'Plataforma Inteligente de Leilões Imobiliários',
+    logoUrl: '/logo/arremate-os-logo.svg',
+    showLogo: true,
     primaryColor: '#0f172a',
-    accentColor: '#2563eb',
-    supportEmail: 'suporte@suaempresa.com.br',
+    accentColor: '#0284c7',
+    supportEmail: 'suporte@arremateos.com.br',
     showIntroSplash: false,
     platformFeePct: 10,
     tenantFeePct: 3,
@@ -82,7 +82,7 @@ export const TENANT_PRESETS: Record<'whitelabel' | 'g2', TenantConfig> = {
 const STORAGE_KEY = 'auction_wl_tenant_v1';
 
 function resolveInitialTenant(): TenantConfig {
-  let base: TenantConfig = { ...TENANT_PRESETS.g2, features: { ...TENANT_PRESETS.g2.features } };
+  let base: TenantConfig = { ...TENANT_PRESETS.whitelabel, features: { ...TENANT_PRESETS.whitelabel.features } };
 
   try {
     const savedRaw = localStorage.getItem(STORAGE_KEY);
@@ -187,8 +187,8 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // ignore
     }
     setTenant({
-      ...TENANT_PRESETS.g2,
-      features: { ...TENANT_PRESETS.g2.features },
+      ...TENANT_PRESETS.whitelabel,
+      features: { ...TENANT_PRESETS.whitelabel.features },
     });
   }, []);
 

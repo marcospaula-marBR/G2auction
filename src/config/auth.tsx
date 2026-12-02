@@ -29,6 +29,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   isSupabaseConnected: boolean;
+  isGoogleAuthEnabled: boolean;
   authNotice: AuthNotice | null;
   clearAuthNotice: () => void;
   signInWithMagicLink: (email: string, role?: AccountRole, partnerCategory?: string) => Promise<AuthResult>;
@@ -38,7 +39,8 @@ interface AuthContextValue {
     password: string,
     name: string,
     role?: AccountRole,
-    partnerCategory?: string
+    partnerCategory?: string,
+    phone?: string
   ) => Promise<AuthResult>;
   signInWithGoogle: (role?: AccountRole, partnerCategory?: string) => Promise<AuthResult>;
   signInDemoLocal: (email: string, name?: string, role?: AccountRole, partnerCategory?: string) => void;
@@ -57,6 +59,9 @@ function formatAuthError(msg: string): string {
     lower.includes('error sending magic link email')
   ) {
     return 'Erro ao enviar e-mail pelo SMTP do Supabase. Confira no painel do Supabase (Authentication → SMTP Settings) se a Porta está em 587 (ou 465), o usuário é o e-mail completo e a senha é uma Senha de App de 16 caracteres do Google.';
+  }
+  if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
+    return 'Login com Google ainda não está habilitado no painel do Supabase (Authentication → Providers → Google). Use Magic Link ou E-mail e Senha enquanto o provedor Google não for ativado.';
   }
   return msg;
 }
@@ -202,8 +207,21 @@ function loadLocalDemoUser(): AuthUser | null {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(() => loadLocalDemoUser());
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
+  const [isGoogleAuthEnabled, setIsGoogleAuthEnabled] = useState<boolean>(false);
   const [authNotice, setAuthNotice] = useState<AuthNotice | null>(null);
   const arrivedFromAuthLinkRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const url = (import.meta as any).env?.VITE_SUPABASE_URL;
+    const anonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY;
+    if (!isSupabaseConfigured || !url || !anonKey) return;
+    fetch(`${url}/auth/v1/settings`, { headers: { apikey: anonKey } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        setIsGoogleAuthEnabled(Boolean(data?.external?.google));
+      })
+      .catch(() => setIsGoogleAuthEnabled(false));
+  }, []);
 
   const clearAuthNotice = useCallback(() => setAuthNotice(null), []);
 
@@ -394,7 +412,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       password: string,
       name: string,
       role: AccountRole = 'investor',
-      partnerCategory?: string
+      partnerCategory?: string,
+      phone?: string
     ): Promise<AuthResult> => {
       if (!supabase) {
         return { success: false, message: 'Supabase não configurado no .env.' };
@@ -407,6 +426,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           data: {
             full_name: name.trim(),
             account_type: role,
+            ...(phone?.trim() ? { phone: phone.trim(), whatsapp: phone.trim() } : {}),
             ...(role === 'partner' && partnerCategory ? { partner_category: partnerCategory } : {}),
           },
         },
@@ -513,6 +533,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         loading,
         isSupabaseConnected: isSupabaseConfigured,
+        isGoogleAuthEnabled,
         authNotice,
         clearAuthNotice,
         signInWithMagicLink,
