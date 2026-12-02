@@ -14,7 +14,9 @@ import { WhiteLabelStudioModal } from './components/WhiteLabelStudioModal';
 import { AuthModal } from './components/AuthModal';
 import { RadarIAModal } from './components/RadarIAModal';
 import { LocationIntelligenceModal } from './components/LocationIntelligenceModal';
+import { TenantBillingBanner, TenantBlockedScreen } from './components/TenantBillingGate';
 import { TenantProvider, useTenant } from './config/tenant';
+import { evaluateTenantAccess } from './utils/tenantBilling';
 import { AuthProvider, useAuth } from './config/auth';
 import { FavoritesProvider } from './config/favorites';
 
@@ -47,12 +49,19 @@ import {
 } from './utils/radarMatchEngine';
 import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles } from 'lucide-react';
 
-const APP_VERSION = 'v3.30.0';
+const APP_VERSION = 'v3.31.0';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
   const { tenant } = useTenant();
   const { user, authNotice, clearAuthNotice } = useAuth();
+  const [adminBillingBypass, setAdminBillingBypass] = useState(false);
+
+  const tenantAccess = useMemo(() => evaluateTenantAccess(tenant), [tenant]);
+
+  useEffect(() => {
+    setAdminBillingBypass(false);
+  }, [tenant.id]);
 
   const [properties, setProperties] = useState<Property[]>(mockProperties);
   const [selectedProperty, setSelectedProperty] = useState<Property | undefined>(mockProperties[0]);
@@ -298,10 +307,38 @@ function AppContent() {
     }
   }, [authNotice, user?.accountRole, tenant.features.partners]);
 
+  if (tenantAccess.isBlocked && !adminBillingBypass) {
+    return (
+      <>
+        <TenantBlockedScreen
+          isManager={Boolean(user?.isManager)}
+          onBypassForAdmin={() => setAdminBillingBypass(true)}
+          onOpenAuth={() => setIsAuthOpen(true)}
+        />
+        <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
       {isIntroVisible && (
         <IntroSplash version={APP_VERSION} onComplete={handleCompleteIntro} />
+      )}
+
+      {tenantAccess.isBlocked && adminBillingBypass && (
+        <div className="bg-red-700 text-white px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Modo Inspeção Admin ativo — esta empresa ({tenant.brandName}) está atualmente bloqueada para clientes finais.
+          </span>
+          <button
+            type="button"
+            onClick={() => setAdminBillingBypass(false)}
+            className="px-2.5 py-1 rounded-lg bg-white text-red-900 font-black"
+          >
+            Sair do modo inspeção
+          </button>
+        </div>
       )}
 
       <Header
@@ -318,6 +355,8 @@ function AppContent() {
         unreadNotifications={radarMatches.length}
         version={APP_VERSION}
       />
+
+      <TenantBillingBanner />
 
       {pwaUpdate?.available && (
         <div className="bg-emerald-700 text-white px-4 py-2.5 border-b border-emerald-800 shadow-xs">

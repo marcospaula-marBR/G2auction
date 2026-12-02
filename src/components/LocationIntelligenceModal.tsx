@@ -236,7 +236,7 @@ export const LocationIntelligencePanel: React.FC<{
   property: any;
   autoRunIfNoCache?: boolean;
 }> = ({ property, autoRunIfNoCache = false }) => {
-  const { tenant } = useTenant();
+  const { tenant, refreshTenantFromDb } = useTenant();
   const [dossier, setDossier] = useState<LocationAiDossier | null>(null);
   const [fromCache, setFromCache] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -258,12 +258,16 @@ export const LocationIntelligencePanel: React.FC<{
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             property,
+            tenantId: tenant.id,
             forceRefresh: Boolean(opts.forceRefresh),
             cacheOnly: Boolean(opts.cacheOnly),
           }),
         });
         const data = await parseJsonSafe(resp);
         if (!resp.ok || !data?.ok) {
+          if (data?.code === 'TENANT_BLOCKED' || data?.code === 'QUOTA_EXCEEDED') {
+            refreshTenantFromDb();
+          }
           if (!opts.cacheOnly) {
             setErrorMsg(data?.error || `Falha HTTP ${resp.status} ao analisar localização.`);
           }
@@ -272,19 +276,28 @@ export const LocationIntelligencePanel: React.FC<{
         if (data.dossier) {
           setDossier(data.dossier);
           setFromCache(Boolean(data.fromCache));
+          if (!data.fromCache && data.quota) {
+            refreshTenantFromDb();
+          }
         } else if (opts.cacheOnly && autoRunIfNoCache) {
           setCheckingCache(false);
           setLoading(true);
           const freshResp = await fetch('/api/location-intelligence', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ property, forceRefresh: false, cacheOnly: false }),
+            body: JSON.stringify({ property, tenantId: tenant.id, forceRefresh: false, cacheOnly: false }),
           });
           const freshData = await parseJsonSafe(freshResp);
           if (freshResp.ok && freshData?.ok && freshData.dossier) {
             setDossier(freshData.dossier);
             setFromCache(Boolean(freshData.fromCache));
+            if (freshData.quota) {
+              refreshTenantFromDb();
+            }
           } else if (!freshResp.ok || !freshData?.ok) {
+            if (freshData?.code === 'TENANT_BLOCKED' || freshData?.code === 'QUOTA_EXCEEDED') {
+              refreshTenantFromDb();
+            }
             setErrorMsg(freshData?.error || 'Erro ao pesquisar dados públicos do local.');
           }
         }
@@ -297,7 +310,7 @@ export const LocationIntelligencePanel: React.FC<{
         setLoading(false);
       }
     },
-    [property, autoRunIfNoCache]
+    [property, autoRunIfNoCache, tenant.id, refreshTenantFromDb]
   );
 
   useEffect(() => {

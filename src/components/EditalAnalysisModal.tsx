@@ -27,6 +27,7 @@ import {
 import { analyzePropertyWithG2AI } from '../utils/aiEditalEngine';
 import { GARAGE_SIZE_LABELS, type GarageSizeCategory } from '../utils/propertyAuctionHelper';
 import { PropertyHeaderSummary } from './PropertyHeaderSummary';
+import { useTenant } from '../config/tenant';
 
 interface MatriculaAiAnalysis {
   hasGarage: boolean | null;
@@ -56,6 +57,7 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
   onClose,
   onPropertyUpdated,
 }) => {
+  const { tenant, refreshTenantFromDb } = useTenant();
   const propertyId = property.source_property_id || property.code || property.id || '1444411844663';
   const cleanId = String(propertyId).replace(/\D/g, '');
   const editalUrl = getCaixaEditalUrl(property);
@@ -147,6 +149,7 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           propertyId: property.id,
+          tenantId: tenant.id,
           source: property.source || property.sourceCode || 'CAIXA',
           sourcePropertyId: property.source_property_id || property.sourcePropertyId || cleanId,
           state: property.state || property.address?.state || 'SP',
@@ -183,6 +186,9 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
         if (data.updatedFields && onPropertyUpdated) {
           onPropertyUpdated(data.updatedFields);
         }
+        if (data.quota) {
+          refreshTenantFromDb();
+        }
       } else if (data?.requiresManualPdf) {
         setNeedsManualPdfUpload(true);
         setMatriculaNotice({
@@ -193,6 +199,9 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
           officialUrl: data.officialMatriculaUrl || matriculaUrl,
         });
       } else {
+        if (data?.code === 'TENANT_BLOCKED' || data?.code === 'QUOTA_EXCEEDED') {
+          refreshTenantFromDb();
+        }
         setMatriculaNotice({
           type: 'error',
           text: data?.error || 'Não foi possível analisar a matrícula.',
@@ -235,6 +244,7 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             propertyId: property.id,
+            tenantId: tenant.id,
             source: property.source || property.sourceCode || 'CAIXA',
             sourcePropertyId: property.source_property_id || property.sourcePropertyId || cleanId,
             state: property.state || property.address?.state || 'SP',
@@ -273,7 +283,13 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
           if (data.updatedFields && onPropertyUpdated) {
             onPropertyUpdated(data.updatedFields);
           }
+          if (data.quota) {
+            refreshTenantFromDb();
+          }
         } else {
+          if (data?.code === 'TENANT_BLOCKED' || data?.code === 'QUOTA_EXCEEDED') {
+            refreshTenantFromDb();
+          }
           setMatriculaNotice({
             type: 'error',
             text: data?.error || 'Erro ao analisar o PDF enviado.',

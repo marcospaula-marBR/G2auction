@@ -22,6 +22,7 @@ import {
   extractJsonFromGeminiText,
   formatGeminiError,
 } from './_geminiHelper.js';
+import { checkAndConsumeTenantAiCredit } from './_tenantQuota.js';
 
 const ITBI_BY_UF = {
   SP: 0.03,
@@ -1154,8 +1155,24 @@ export default async function handler(req, res) {
     const targetRoiPct = Math.min(120, Math.max(5, Number(body?.targetRoiPct || 30)));
     const holdingMonths = Math.min(60, Math.max(3, Number(body?.holdingMonths || 10)));
     const customNotes = String(body?.customNotes || '').trim().slice(0, 600);
+    const tenantId = body?.tenantId ? String(body.tenantId).trim() : '';
 
     const supabase = getSupabaseClient();
+    const quotaCheck = await checkAndConsumeTenantAiCredit(supabase, {
+      tenantId,
+      feature: 'INVESTMENT_REPORT',
+      propertyId: rawProps.map((p) => p.id || p.source_property_id).filter(Boolean).slice(0, 3).join(',') || null,
+    });
+    if (!quotaCheck.allowed) {
+      return res.status(quotaCheck.status || 429).json({
+        ok: false,
+        code: quotaCheck.code,
+        error: quotaCheck.error,
+        quota: quotaCheck.quota || null,
+        elapsedMs: Date.now() - t0,
+      });
+    }
+
     const bcbBenchmark = await fetchBcbBenchmark();
 
     // Regiões únicas (Cidade + UF)
@@ -1458,6 +1475,7 @@ export default async function handler(req, res) {
       executiveSummary: aiData.executiveSummary || {},
       regionAnalyses: aiData.regionAnalyses || [],
       properties: propertiesReport,
+      quota: quotaCheck?.quota || null,
     });
   } catch (err) {
     return res.status(500).json({

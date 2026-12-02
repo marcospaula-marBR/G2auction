@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
 import {
   X, Palette, EyeOff, Eye, Copy, Check, Sparkles, Building2,
-  Percent, Sliders, RotateCcw, Shield, Upload,
+  Percent, Sliders, RotateCcw, Shield, Upload, CreditCard, Globe,
 } from 'lucide-react';
 import { useTenant, type TenantFeatures } from '../config/tenant';
 import { getTenantIconUrl } from '../utils/brandingIcons';
+import {
+  evaluateTenantAccess,
+  getSubscriptionStatusMeta,
+  PLAN_CATALOG,
+} from '../utils/tenantBilling';
 
 interface WhiteLabelStudioModalProps {
   isOpen: boolean;
@@ -48,6 +53,10 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
   };
 
   const isWhiteLabelMode = tenant.slug === 'whitelabel';
+  const access = evaluateTenantAccess(tenant);
+  const subMeta = getSubscriptionStatusMeta(tenant.subscriptionStatus, access.trialDaysRemaining);
+  const planMeta = PLAN_CATALOG[tenant.plan] || PLAN_CATALOG.PRO;
+  const shareUrl = getShareableWhiteLabelUrl();
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
@@ -129,6 +138,50 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
                 <p className="text-[11px] text-slate-500 mt-1">
                   Exemplo de empresa licenciada com logotipo G2, paleta laranja e tela de apresentação.
                 </p>
+              </button>
+            </div>
+          </div>
+
+          {/* Plano, Degustação, Domínio & Créditos IA */}
+          <div className="bg-slate-900 text-white p-4 rounded-2xl border border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-sky-400" />
+                <span className="font-black text-sm">Plano {planMeta.label}</span>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${subMeta.badgeClass}`}>
+                  {subMeta.label}
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-300 font-bold">
+                Créditos IA: {access.aiCreditsUsed}/{access.aiCreditsLimit} ({access.aiCreditsRemaining} restantes)
+              </span>
+            </div>
+
+            <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  access.aiUsagePct >= 90 ? 'bg-amber-400' : 'bg-sky-400'
+                }`}
+                style={{ width: `${Math.min(100, access.aiUsagePct)}%` }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 pt-1">
+              <span className="inline-flex items-center gap-1.5 truncate max-w-full">
+                <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span className="truncate">
+                  {tenant.customDomain
+                    ? `Domínio próprio: ${tenant.customDomain}`
+                    : `Endereço compartilhado: ${shareUrl}`}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyUrl}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold inline-flex items-center gap-1"
+              >
+                {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? 'Copiado!' : 'Copiar Link'}</span>
               </button>
             </div>
           </div>

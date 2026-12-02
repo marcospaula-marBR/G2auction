@@ -65,7 +65,7 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
   onRemoveProperty,
   onClearSelection,
 }) => {
-  const { tenant } = useTenant();
+  const { tenant, refreshTenantFromDb } = useTenant();
   const { user } = useAuth();
 
   const [activeTab, setActiveTab] = useState<ModalTab>(selectedProperties.length > 0 ? 'setup' : 'history');
@@ -156,8 +156,10 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
         targetRoiPct,
         holdingMonths,
         customNotes: customNotes.trim() || undefined,
+        tenantId: tenant.id,
       });
 
+      refreshTenantFromDb();
       setActiveReport(report);
       setActiveTab('report');
 
@@ -170,6 +172,7 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
       setHistoryList((prev) => [saved, ...prev.filter((r) => r.id !== saved.id)]);
       setSavedNotice('Relatório salvo automaticamente no seu histórico.');
     } catch (err: any) {
+      refreshTenantFromDb();
       setErrorMsg(err?.message || 'Erro ao gerar relatório com IA.');
     } finally {
       window.clearInterval(timer);

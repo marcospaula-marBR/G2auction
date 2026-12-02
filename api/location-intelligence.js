@@ -21,6 +21,7 @@ import {
   extractJsonFromGeminiText,
   formatGeminiError,
 } from './_geminiHelper.js';
+import { checkAndConsumeTenantAiCredit } from './_tenantQuota.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IBGE_UF_CACHE = new Map();
@@ -1026,6 +1027,7 @@ export default async function handler(req, res) {
 
     const forceRefresh = Boolean(body?.forceRefresh);
     const cacheOnly = Boolean(body?.cacheOnly);
+    const tenantId = body?.tenantId ? String(body.tenantId).trim() : '';
     const info = normalizePropertyInput(rawProp);
     const supabase = getSupabaseClient();
 
@@ -1076,6 +1078,21 @@ export default async function handler(req, res) {
         ok: true,
         fromCache: false,
         dossier: null,
+        elapsedMs: Date.now() - t0,
+      });
+    }
+
+    const quotaCheck = await checkAndConsumeTenantAiCredit(supabase, {
+      tenantId,
+      feature: 'LOCATION_AI',
+      propertyId: info.id || info.sourcePropertyId || null,
+    });
+    if (!quotaCheck.allowed) {
+      return res.status(quotaCheck.status || 429).json({
+        ok: false,
+        code: quotaCheck.code,
+        error: quotaCheck.error,
+        quota: quotaCheck.quota || null,
         elapsedMs: Date.now() - t0,
       });
     }
@@ -1193,6 +1210,7 @@ export default async function handler(req, res) {
       ok: true,
       fromCache: false,
       dossier,
+      quota: quotaCheck?.quota || null,
       elapsedMs: Date.now() - t0,
     });
   } catch (err) {

@@ -18,6 +18,7 @@ import {
   extractJsonFromGeminiText,
   formatGeminiError,
 } from './_geminiHelper.js';
+import { checkAndConsumeTenantAiCredit } from './_tenantQuota.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_PDF_BYTES = 4.2 * 1024 * 1024;
@@ -269,6 +270,7 @@ export default async function handler(req, res) {
   try {
     const body = await readJsonBody(req);
     const propertyId = body?.propertyId ? String(body.propertyId).trim() : '';
+    const tenantId = body?.tenantId ? String(body.tenantId).trim() : '';
     const source = String(body?.source || 'CAIXA').trim().toUpperCase();
     const sourcePropertyId = body?.sourcePropertyId ? String(body.sourcePropertyId).trim() : '';
     const state = String(body?.state || 'SP').trim().toUpperCase().slice(0, 2);
@@ -390,6 +392,22 @@ export default async function handler(req, res) {
       });
     }
 
+    const supabase = getSupabaseClient();
+    const quotaCheck = await checkAndConsumeTenantAiCredit(supabase, {
+      tenantId,
+      feature: 'MATRICULA_AI',
+      propertyId: propertyId || sourcePropertyId || null,
+    });
+    if (!quotaCheck.allowed) {
+      return res.status(quotaCheck.status || 429).json({
+        ok: false,
+        code: quotaCheck.code,
+        error: quotaCheck.error,
+        quota: quotaCheck.quota || null,
+        elapsedMs: Date.now() - t0,
+      });
+    }
+
     const { apiKey: geminiApiKey, envVarName, looksLikeGoogleKey } = resolveGeminiApiKey();
 
     if (!geminiApiKey) {
@@ -501,7 +519,6 @@ export default async function handler(req, res) {
     };
 
     let savedToDatabase = false;
-    const supabase = getSupabaseClient();
     if (supabase && (UUID_REGEX.test(propertyId) || sourcePropertyId)) {
       try {
         let queryExisting = supabase.from('properties').select('id, raw_detail_data');
@@ -548,6 +565,7 @@ export default async function handler(req, res) {
       modelUsed: aiRes.modelUsed,
       analysis,
       updatedFields,
+      quota: quotaCheck?.quota || null,
       elapsedMs: Date.now() - t0,
     });
   } catch (err) {

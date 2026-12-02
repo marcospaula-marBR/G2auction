@@ -1,5 +1,10 @@
 import { supabase } from '../lib/supabaseClient';
 import type { Partner } from '../types/auction';
+import type {
+  TenantPlan,
+  TenantSubscriptionStatus,
+  TenantPlanFeatures,
+} from './tenantBilling';
 
 export type StakeholderRole = 'superadmin' | 'tenant_admin' | 'partner' | 'investor';
 export type PartnerCategoryDb =
@@ -97,8 +102,17 @@ export interface DbTenantRecord {
   accent_color: string;
   platform_fee_pct: number;
   tenant_fee_pct: number;
-  plan: 'STARTER' | 'PRO' | 'ENTERPRISE';
+  features?: TenantPlanFeatures | null;
+  plan: TenantPlan;
   active: boolean;
+  subscription_status: TenantSubscriptionStatus;
+  trial_ends_at: string | null;
+  ai_credits_limit: number;
+  ai_credits_used: number;
+  ai_credits_reset_at: string | null;
+  billing_note: string | null;
+  billing_cta_url: string | null;
+  monthly_price_brl: number | null;
   created_at: string;
 }
 
@@ -471,6 +485,24 @@ export async function deletePartnerInSupabase(
 // =====================================================================
 // 3. EMPRESAS CONTRATANTES / WHITE-LABEL TENANTS (PUBLIC.TENANTS)
 // =====================================================================
+const TENANT_SELECT_FIELDS =
+  'id, slug, custom_domain, brand_name, tagline, support_email, primary_color, accent_color, platform_fee_pct, tenant_fee_pct, features, plan, active, subscription_status, trial_ends_at, ai_credits_limit, ai_credits_used, ai_credits_reset_at, billing_note, billing_cta_url, monthly_price_brl, created_at';
+
+function normalizeDbTenantRow(t: any): DbTenantRecord {
+  return {
+    ...t,
+    platform_fee_pct: Number(t.platform_fee_pct ?? 0),
+    tenant_fee_pct: Number(t.tenant_fee_pct ?? 0),
+    ai_credits_limit: Number(t.ai_credits_limit ?? 150),
+    ai_credits_used: Number(t.ai_credits_used ?? 0),
+    monthly_price_brl:
+      t.monthly_price_brl !== null && t.monthly_price_brl !== undefined
+        ? Number(t.monthly_price_brl)
+        : null,
+    subscription_status: t.subscription_status || 'ACTIVE',
+  };
+}
+
 export async function fetchTenantsFromSupabase(): Promise<{
   ok: boolean;
   tenants: DbTenantRecord[];
@@ -480,19 +512,83 @@ export async function fetchTenantsFromSupabase(): Promise<{
   try {
     const { data, error } = await supabase
       .from('tenants')
-      .select('id, slug, custom_domain, brand_name, tagline, support_email, primary_color, accent_color, platform_fee_pct, tenant_fee_pct, plan, active, created_at')
+      .select(TENANT_SELECT_FIELDS)
       .order('created_at', { ascending: true });
     if (error) return { ok: false, tenants: [], error: error.message };
-    const tenants: DbTenantRecord[] = Array.isArray(data)
-      ? data.map((t: any) => ({
-          ...t,
-          platform_fee_pct: Number(t.platform_fee_pct || 0),
-          tenant_fee_pct: Number(t.tenant_fee_pct || 0),
-        }))
-      : [];
+    const tenants: DbTenantRecord[] = Array.isArray(data) ? data.map(normalizeDbTenantRow) : [];
     return { ok: true, tenants };
   } catch (err: any) {
-    return { ok: false, tenants: [], error: err?.message || 'Erro ao carregar empresas/tenants.' };
+    return { ok: false, tenants: [], error: err?.message || 'Erro ao carregar empresas licenciadas.' };
+  }
+}
+
+export async function createTenantInSupabase(payload: {
+  slug: string;
+  brand_name: string;
+  custom_domain?: string | null;
+  tagline?: string | null;
+  support_email?: string | null;
+  primary_color?: string;
+  accent_color?: string;
+  platform_fee_pct?: number;
+  tenant_fee_pct?: number;
+  features?: TenantPlanFeatures;
+  plan: TenantPlan;
+  active?: boolean;
+  subscription_status: TenantSubscriptionStatus;
+  trial_ends_at?: string | null;
+  ai_credits_limit: number;
+  billing_note?: string | null;
+  billing_cta_url?: string | null;
+  monthly_price_brl?: number | null;
+}): Promise<{ ok: boolean; tenant?: DbTenantRecord; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase não configurado.' };
+  const cleanSlug = payload.slug
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!cleanSlug || !payload.brand_name.trim()) {
+    return { ok: false, error: 'Informe o nome da marca e um identificador (slug) válido.' };
+  }
+
+  try {
+    const insertRow: Record<string, any> = {
+      slug: cleanSlug,
+      brand_name: payload.brand_name.trim(),
+      custom_domain: payload.custom_domain?.trim().toLowerCase() || null,
+      tagline: payload.tagline?.trim() || 'Plataforma Inteligente de Leilões Imobiliários',
+      support_email: payload.support_email?.trim() || null,
+      primary_color: payload.primary_color || '#0f172a',
+      accent_color: payload.accent_color || '#0284c7',
+      platform_fee_pct: payload.platform_fee_pct ?? 10,
+      tenant_fee_pct: payload.tenant_fee_pct ?? 0,
+      plan: payload.plan,
+      active: payload.active ?? true,
+      subscription_status: payload.subscription_status,
+      trial_ends_at: payload.trial_ends_at || null,
+      ai_credits_limit: Math.max(0, Math.round(payload.ai_credits_limit)),
+      ai_credits_used: 0,
+      billing_note: payload.billing_note?.trim() || null,
+      billing_cta_url: payload.billing_cta_url?.trim() || null,
+      monthly_price_brl: payload.monthly_price_brl ?? null,
+    };
+    if (payload.features) {
+      insertRow.features = payload.features;
+    }
+
+    const { data, error } = await supabase
+      .from('tenants')
+      .insert(insertRow)
+      .select(TENANT_SELECT_FIELDS)
+      .single();
+
+    if (error || !data) {
+      return { ok: false, error: error?.message || 'Erro ao cadastrar empresa.' };
+    }
+    return { ok: true, tenant: normalizeDbTenantRow(data) };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Exceção ao cadastrar empresa.' };
   }
 }
 
@@ -500,12 +596,21 @@ export async function updateTenantInSupabase(
   tenantId: string,
   patch: Partial<{
     brand_name: string;
+    custom_domain: string | null;
     tagline: string | null;
     support_email: string | null;
     platform_fee_pct: number;
     tenant_fee_pct: number;
-    plan: 'STARTER' | 'PRO' | 'ENTERPRISE';
+    features: TenantPlanFeatures;
+    plan: TenantPlan;
     active: boolean;
+    subscription_status: TenantSubscriptionStatus;
+    trial_ends_at: string | null;
+    ai_credits_limit: number;
+    ai_credits_used: number;
+    billing_note: string | null;
+    billing_cta_url: string | null;
+    monthly_price_brl: number | null;
   }>
 ): Promise<{ ok: boolean; tenant?: DbTenantRecord; error?: string }> {
   if (!supabase) return { ok: false, error: 'Supabase não configurado.' };
@@ -514,10 +619,10 @@ export async function updateTenantInSupabase(
       .from('tenants')
       .update({ ...patch, updated_at: new Date().toISOString() })
       .eq('id', tenantId)
-      .select('id, slug, custom_domain, brand_name, tagline, support_email, primary_color, accent_color, platform_fee_pct, tenant_fee_pct, plan, active, created_at')
+      .select(TENANT_SELECT_FIELDS)
       .single();
     if (error || !data) return { ok: false, error: error?.message || 'Erro ao atualizar empresa.' };
-    return { ok: true, tenant: data as DbTenantRecord };
+    return { ok: true, tenant: normalizeDbTenantRow(data) };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Exceção ao atualizar empresa.' };
   }

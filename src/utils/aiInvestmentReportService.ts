@@ -221,6 +221,7 @@ export async function generateAiInvestmentReport(params: {
   targetRoiPct: number;
   holdingMonths: number;
   customNotes?: string;
+  tenantId?: string;
 }): Promise<AiInvestmentReport> {
   const resp = await fetch('/api/ai-investment-report', {
     method: 'POST',
