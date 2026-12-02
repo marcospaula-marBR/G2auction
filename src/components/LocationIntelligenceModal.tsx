@@ -20,8 +20,10 @@ import {
   AlertTriangle,
   RefreshCw,
   Landmark,
+  Printer,
 } from 'lucide-react';
 import { useTenant } from '../config/tenant';
+import { openLocationFullReportPdf } from '../utils/locationFullReportPdf';
 
 export interface LocationAiDossier {
   generatedAt: string;
@@ -250,32 +252,46 @@ export const LocationIntelligencePanel: React.FC<{
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => runLookup({ forceRefresh: Boolean(dossier) })}
-          disabled={loading || checkingCache}
-          className="px-4 py-2.5 rounded-xl text-white font-black text-xs shadow-md flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 disabled:opacity-50"
-          style={{
-            background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
-          }}
-        >
-          {loading || checkingCache ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{checkingCache ? 'Verificando...' : 'Pesquisando Web IA...'}</span>
-            </>
-          ) : dossier ? (
-            <>
-              <RefreshCw className="w-4 h-4" />
-              <span>Atualizar Pesquisa Web IA</span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-4 h-4" />
-              <span>Pesquisar Local &amp; Riscos com IA</span>
-            </>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {dossier && !loading && !checkingCache && (
+            <button
+              type="button"
+              onClick={() => openLocationFullReportPdf(property, dossier, tenant)}
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95"
+              title="Gerar PDF com dados do imóvel, oferta, viabilidade financeira e inteligência urbana"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Gerar Relatório Completo (PDF)</span>
+            </button>
           )}
-        </button>
+
+          <button
+            type="button"
+            onClick={() => runLookup({ forceRefresh: Boolean(dossier) })}
+            disabled={loading || checkingCache}
+            className="px-4 py-2.5 rounded-xl text-white font-black text-xs shadow-md flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 disabled:opacity-50"
+            style={{
+              background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
+            }}
+          >
+            {loading || checkingCache ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>{checkingCache ? 'Verificando...' : 'Pesquisando Web IA...'}</span>
+              </>
+            ) : dossier ? (
+              <>
+                <RefreshCw className="w-4 h-4" />
+                <span>Atualizar Pesquisa Web IA</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                <span>Pesquisar Local &amp; Riscos com IA</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {errorMsg && (
