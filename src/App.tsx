@@ -20,10 +20,16 @@ import { AuthProvider, useAuth } from './config/auth';
 import { FavoritesProvider } from './config/favorites';
 
 import { mockProperties } from './data/mockProperties';
-import { mockParceiros } from './data/mockParceiros';
 import type { Property, LedgerEntry, UserProfile } from './types/auction';
 import { queryPropertiesFromSupabase } from './lib/supabaseClient';
 import { adaptCatalogItemToProperty } from './utils/propertyAdapter';
+import { fetchPartnersFromSupabase } from './utils/adminStakeholdersService';
+import {
+  loadTenantLedgerEntries,
+  createTenantLedgerEntry,
+  updateTenantLedgerEntry,
+  deleteTenantLedgerEntry,
+} from './utils/tenantWorkspaceService';
 import {
   startPwaUpdateWatcher,
   checkForPwaUpdate,
@@ -40,7 +46,7 @@ import {
 } from './utils/radarMatchEngine';
 import { Wallet, Wrench, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles } from 'lucide-react';
 
-const APP_VERSION = 'v3.28.1';
+const APP_VERSION = 'v3.29.0';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
@@ -155,39 +161,35 @@ function AppContent() {
     [properties, radarProfile]
   );
 
-  // Livro Caixa
-  const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([
-    {
-      id: 'l-1',
-      propertyId: 'prop-1',
-      category: 'Arrematação',
-      amount: 446400,
-      date: '2026-08-01',
-      supplier: 'Caixa / Mega Leilões',
-      description: 'Pagamento de arrematação do imóvel no Cambuí',
-      provenance: 'DOCUMENT_EXTRACTED',
-    },
-    {
-      id: 'l-2',
-      propertyId: 'prop-1',
-      category: 'Comissão Leiloeiro',
-      amount: 22320,
-      date: '2026-08-01',
-      supplier: 'Mega Leilões Oficial',
-      description: 'Comissão de 5% sobre arrematação',
-      provenance: 'DOCUMENT_EXTRACTED',
-    },
-    {
-      id: 'l-3',
-      propertyId: 'prop-1',
-      category: 'Mão de Obra Reforma',
-      amount: 2300,
-      date: '2026-08-05',
-      supplier: 'Pedreiro Silva',
-      description: 'Primeira etapa demolição e pintura',
-      provenance: 'VOICE_REGISTERED',
-    },
-  ]);
+  // Livro Caixa isolado por tenant (sem dados fictícios pré-populados)
+  const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
+  const [pendingPartnersCount, setPendingPartnersCount] = useState<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    loadTenantLedgerEntries(tenant.id, user?.id, user?.isDemoSession).then((entries) => {
+      if (active) setLedgerEntries(entries);
+    });
+    return () => {
+      active = false;
+    };
+  }, [tenant.id, user?.id, user?.isDemoSession]);
+
+  useEffect(() => {
+    let active = true;
+    const canManage = Boolean(user?.isManager || tenant.features.adminSync);
+    if (!canManage) {
+      setPendingPartnersCount(0);
+      return;
+    }
+    fetchPartnersFromSupabase(tenant.id).then((res) => {
+      if (!active || !res.ok) return;
+      setPendingPartnersCount(res.partners.filter((p) => p.approval_status === 'PENDING').length);
+    });
+    return () => {
+      active = false;
+    };
+  }, [tenant.id, tenant.features.adminSync, user?.isManager, user?.id]);
 
   const [userProfile] = useState<UserProfile>({
     id: 'usr-1',
@@ -209,9 +211,19 @@ function AppContent() {
     setIsIntroVisible(false);
   };
 
-  const handleAddLedgerEntry = (entry: Omit<LedgerEntry, 'id'>) => {
-    const newEntry: LedgerEntry = { ...entry, id: Date.now().toString() };
-    setLedgerEntries((prev) => [newEntry, ...prev]);
+  const handleAddLedgerEntry = async (entry: Omit<LedgerEntry, 'id'>) => {
+    const saved = await createTenantLedgerEntry(tenant.id, entry, user?.id, user?.isDemoSession);
+    setLedgerEntries((prev) => [saved, ...prev]);
+  };
+
+  const handleUpdateLedgerEntry = async (entry: LedgerEntry) => {
+    const updated = await updateTenantLedgerEntry(tenant.id, entry, user?.isDemoSession);
+    setLedgerEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+  };
+
+  const handleDeleteLedgerEntry = async (entryId: string) => {
+    await deleteTenantLedgerEntry(tenant.id, entryId, user?.isDemoSession);
+    setLedgerEntries((prev) => prev.filter((e) => e.id !== entryId));
   };
 
   const handleRegisterVoiceExpense = (voiceText: string) => {
@@ -340,6 +352,11 @@ function AppContent() {
                 >
                   <Icon className="w-3.5 h-3.5" />
                   <span>{item.label}</span>
+                  {item.id === 'partners' && pendingPartnersCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-orange-500 text-white text-[10px] font-black leading-none">
+                      {pendingPartnersCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -445,13 +462,17 @@ function AppContent() {
           </div>
         )}
 
-        {activeMainTab === 'partners' && <PartnerNetwork partners={mockParceiros} />}
+        {activeMainTab === 'partners' && (
+          <PartnerNetwork onPendingCountChange={setPendingPartnersCount} />
+        )}
 
         {activeMainTab === 'ledger' && selectedProperty && (
           <InvestmentLedger
             property={selectedProperty}
             entries={ledgerEntries}
             onAddEntry={handleAddLedgerEntry}
+            onUpdateEntry={handleUpdateLedgerEntry}
+            onDeleteEntry={handleDeleteLedgerEntry}
             onOpenVoiceModal={() => setIsCopilotOpen(true)}
           />
         )}

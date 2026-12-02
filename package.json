@@ -1,7 +1,7 @@
 {
   "name": "g2auction",
   "private": true,
-  "version": "3.28.1",
+  "version": "3.29.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

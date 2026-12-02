@@ -13,6 +13,8 @@ import {
   PlusCircle,
   CheckCircle2,
   Ban,
+  Camera,
+  Upload,
 } from 'lucide-react';
 import {
   fetchAdminStakeholders,
@@ -25,6 +27,8 @@ import {
   fetchTenantsFromSupabase,
   updateTenantInSupabase,
   deleteTenantInSupabase,
+  notifyPartnerValidationEvent,
+  DEFAULT_PARTNER_AVATAR,
   type AdminStakeholderUser,
   type DbPartnerRecord,
   type DbTenantRecord,
@@ -32,6 +36,7 @@ import {
   type PartnerCategoryDb,
   type PartnerApprovalDb,
 } from '../utils/adminStakeholdersService';
+import { compressImageFileToDataUrl } from '../utils/tenantWorkspaceService';
 
 interface AdminStakeholdersPanelProps {
   currentUserId?: string;
@@ -84,6 +89,7 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
   const [editUserRole, setEditUserRole] = useState<StakeholderRole>('investor');
 
   const [editPartnerId, setEditPartnerId] = useState<string | null>(null);
+  const [partnerTenantFilter, setPartnerTenantFilter] = useState<string>('ALL');
   const [editPartnerForm, setEditPartnerForm] = useState<{
     name: string;
     category: PartnerCategoryDb;
@@ -94,6 +100,7 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
     email: string;
     pix_key: string;
     specialty: string;
+    avatar_url: string;
     approval_status: PartnerApprovalDb;
   }>({
     name: '',
@@ -105,11 +112,13 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
     email: '',
     pix_key: '',
     specialty: '',
+    avatar_url: '',
     approval_status: 'APPROVED',
   });
 
   const [showNewPartner, setShowNewPartner] = useState<boolean>(false);
   const [newPartner, setNewPartner] = useState({
+    tenantId: '00000000-0000-4000-8000-000000000002',
     name: '',
     category: 'CORRETOR' as PartnerCategoryDb,
     registrationCode: '',
@@ -119,6 +128,7 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
     email: '',
     pixKey: '',
     specialty: '',
+    avatarUrl: '',
     approvalStatus: 'APPROVED' as PartnerApprovalDb,
   });
 
@@ -170,13 +180,25 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
     );
   }, [users, search]);
 
+  const tenantBrandMap = useMemo(() => {
+    const map = new Map<string, string>();
+    tenants.forEach((t) => map.set(t.id, t.brand_name));
+    return map;
+  }, [tenants]);
+
+  const pendingPartnersCount = useMemo(
+    () => partners.filter((p) => p.approval_status === 'PENDING').length,
+    [partners]
+  );
+
   const filteredPartners = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return partners;
-    return partners.filter((p) =>
-      `${p.name} ${p.category} ${p.city} ${p.state} ${p.email || ''}`.toLowerCase().includes(q)
-    );
-  }, [partners, search]);
+    return partners.filter((p) => {
+      if (partnerTenantFilter !== 'ALL' && p.tenant_id !== partnerTenantFilter) return false;
+      if (!q) return true;
+      return `${p.name} ${p.category} ${p.city} ${p.state} ${p.email || ''}`.toLowerCase().includes(q);
+    });
+  }, [partners, search, partnerTenantFilter]);
 
   const filteredTenants = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -244,6 +266,7 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
       email: p.email || '',
       pix_key: p.pix_key || '',
       specialty: p.specialty || '',
+      avatar_url: p.avatar_url || '',
       approval_status: p.approval_status,
     });
   };
@@ -253,19 +276,42 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
     setBusyId(partnerId);
     setFeedback(null);
     try {
-      const res = await updatePartnerInSupabase(partnerId, {
-        name: editPartnerForm.name.trim(),
-        category: editPartnerForm.category,
-        registration_code: editPartnerForm.registration_code.trim() || null,
-        city: editPartnerForm.city.trim(),
-        state: editPartnerForm.state.trim().toUpperCase().slice(0, 2) || 'SP',
-        phone: editPartnerForm.phone.trim() || null,
-        email: editPartnerForm.email.trim() || null,
-        pix_key: editPartnerForm.pix_key.trim() || null,
-        specialty: editPartnerForm.specialty.trim() || null,
-        approval_status: editPartnerForm.approval_status,
-      });
+      const target = partners.find((x) => x.id === partnerId);
+      const res = await updatePartnerInSupabase(
+        partnerId,
+        {
+          name: editPartnerForm.name.trim(),
+          category: editPartnerForm.category,
+          registration_code: editPartnerForm.registration_code.trim() || null,
+          city: editPartnerForm.city.trim(),
+          state: editPartnerForm.state.trim().toUpperCase().slice(0, 2) || 'SP',
+          phone: editPartnerForm.phone.trim() || null,
+          email: editPartnerForm.email.trim() || null,
+          pix_key: editPartnerForm.pix_key.trim() || null,
+          specialty: editPartnerForm.specialty.trim() || null,
+          avatar_url: editPartnerForm.avatar_url.trim() || null,
+          approval_status: editPartnerForm.approval_status,
+        },
+        target?.tenant_id
+      );
       if (res.ok) {
+        if (
+          target &&
+          target.approval_status !== editPartnerForm.approval_status &&
+          (editPartnerForm.approval_status === 'APPROVED' || editPartnerForm.approval_status === 'SUSPENDED')
+        ) {
+          notifyPartnerValidationEvent({
+            event: editPartnerForm.approval_status === 'APPROVED' ? 'PARTNER_APPROVED' : 'PARTNER_SUSPENDED',
+            partner: {
+              name: editPartnerForm.name.trim(),
+              category: editPartnerForm.category,
+              city: editPartnerForm.city.trim(),
+              state: editPartnerForm.state.trim(),
+              email: editPartnerForm.email.trim(),
+            },
+            tenantBrandName: (target.tenant_id && tenantBrandMap.get(target.tenant_id)) || 'G2 AUCTION',
+          });
+        }
         setFeedback({ type: 'success', text: 'Parceiro atualizado no Supabase!' });
         setEditPartnerId(null);
         await loadAll();
@@ -281,8 +327,21 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
     setBusyId(p.id);
     setFeedback(null);
     try {
-      const res = await updatePartnerInSupabase(p.id, { approval_status: nextStatus });
+      const res = await updatePartnerInSupabase(p.id, { approval_status: nextStatus }, p.tenant_id);
       if (res.ok) {
+        if (nextStatus === 'APPROVED' || nextStatus === 'SUSPENDED') {
+          notifyPartnerValidationEvent({
+            event: nextStatus === 'APPROVED' ? 'PARTNER_APPROVED' : 'PARTNER_SUSPENDED',
+            partner: {
+              name: p.name,
+              category: p.category,
+              city: p.city,
+              state: p.state,
+              email: p.email || undefined,
+            },
+            tenantBrandName: (p.tenant_id && tenantBrandMap.get(p.tenant_id)) || 'G2 AUCTION',
+          });
+        }
         setFeedback({
           type: 'success',
           text: `Parceiro ${p.name} alterado para ${PARTNER_STATUS_META[nextStatus].label}.`,
@@ -321,6 +380,7 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
     setFeedback(null);
     try {
       const res = await createPartnerInSupabase({
+        tenantId: newPartner.tenantId,
         name: newPartner.name,
         category: newPartner.category,
         registrationCode: newPartner.registrationCode,
@@ -330,12 +390,14 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
         email: newPartner.email,
         pixKey: newPartner.pixKey,
         specialty: newPartner.specialty,
+        avatarUrl: newPartner.avatarUrl || null,
         approvalStatus: newPartner.approvalStatus,
       });
       if (res.ok) {
         setFeedback({ type: 'success', text: `Parceiro "${newPartner.name}" cadastrado!` });
         setShowNewPartner(false);
         setNewPartner({
+          tenantId: newPartner.tenantId,
           name: '',
           category: 'CORRETOR',
           registrationCode: '',
@@ -345,6 +407,7 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
           email: '',
           pixKey: '',
           specialty: '',
+          avatarUrl: '',
           approvalStatus: 'APPROVED',
         });
         await loadAll();
@@ -456,9 +519,9 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
       <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
           {[
-            { id: 'users', label: `Usuários & Investidores (${users.length})`, icon: Users },
-            { id: 'partners', label: `Parceiros DB (${partners.length})`, icon: Briefcase },
-            { id: 'tenants', label: `Empresas / Tenants (${tenants.length})`, icon: Building2 },
+            { id: 'users', label: `Usuários & Investidores (${users.length})`, icon: Users, badge: 0 },
+            { id: 'partners', label: `Parceiros DB (${partners.length})`, icon: Briefcase, badge: pendingPartnersCount },
+            { id: 'tenants', label: `Empresas / Tenants (${tenants.length})`, icon: Building2, badge: 0 },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -476,20 +539,39 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{item.label}</span>
+                {item.badge > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-orange-500 text-white text-[10px] font-black">
+                    {item.badge}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
 
         {tab === 'partners' && (
-          <button
-            type="button"
-            onClick={() => setShowNewPartner((v) => !v)}
-            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1"
-          >
-            <PlusCircle className="w-3.5 h-3.5" />
-            <span>{showNewPartner ? 'Fechar Cadastro' : 'Novo Parceiro'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={partnerTenantFilter}
+              onChange={(e) => setPartnerTenantFilter(e.target.value)}
+              className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-slate-800"
+            >
+              <option value="ALL">Todos os Tenants ({partners.length})</option>
+              {tenants.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.brand_name} ({partners.filter((p) => p.tenant_id === t.id).length})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => setShowNewPartner((v) => !v)}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>{showNewPartner ? 'Fechar Cadastro' : 'Novo Parceiro'}</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -687,6 +769,37 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
                   className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5"
                 />
                 <select
+                  value={newPartner.tenantId}
+                  onChange={(e) => setNewPartner((p) => ({ ...p, tenantId: e.target.value }))}
+                  className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 font-bold"
+                >
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      Tenant: {t.brand_name}
+                    </option>
+                  ))}
+                </select>
+                <label className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 font-bold text-slate-700 cursor-pointer flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{newPartner.avatarUrl ? 'Foto carregada ✓' : 'Enviar Foto'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      try {
+                        const url = await compressImageFileToDataUrl(file, 256, 0.82);
+                        setNewPartner((p) => ({ ...p, avatarUrl: url }));
+                      } catch {
+                        // ignore invalid file
+                      }
+                    }}
+                  />
+                </label>
+                <select
                   value={newPartner.approvalStatus}
                   onChange={(e) =>
                     setNewPartner((p) => ({ ...p, approvalStatus: e.target.value as PartnerApprovalDb }))
@@ -810,6 +923,42 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
                           className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5"
                         />
                       </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <img
+                          src={editPartnerForm.avatar_url || DEFAULT_PARTNER_AVATAR}
+                          alt={editPartnerForm.name}
+                          className="w-10 h-10 rounded-xl object-cover border border-slate-300 bg-white"
+                        />
+                        <label className="px-2.5 py-1.5 rounded-xl bg-slate-900 text-white font-bold cursor-pointer flex items-center gap-1">
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>Alterar Foto</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              try {
+                                const url = await compressImageFileToDataUrl(file, 256, 0.82);
+                                setEditPartnerForm((f) => ({ ...f, avatar_url: url }));
+                              } catch {
+                                // ignore invalid image
+                              }
+                            }}
+                          />
+                        </label>
+                        {editPartnerForm.avatar_url && (
+                          <button
+                            type="button"
+                            onClick={() => setEditPartnerForm((f) => ({ ...f, avatar_url: '' }))}
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-200 text-slate-700 font-bold"
+                          >
+                            Remover Foto
+                          </button>
+                        )}
+                      </div>
                       <input
                         type="text"
                         value={editPartnerForm.specialty}
@@ -837,22 +986,34 @@ export const AdminStakeholdersPanel: React.FC<AdminStakeholdersPanelProps> = ({
                     </div>
                   ) : (
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-black text-slate-900">{p.name}</span>
-                          <span className="text-[10px] font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full">
-                            {p.category}
-                          </span>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${stMeta.cls}`}>
-                            {stMeta.label}
+                      <div className="flex items-start gap-2.5">
+                        <img
+                          src={p.avatar_url || DEFAULT_PARTNER_AVATAR}
+                          alt={p.name}
+                          className="w-10 h-10 rounded-xl object-cover border border-slate-200 bg-slate-100 shrink-0"
+                        />
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black text-slate-900">{p.name}</span>
+                            <span className="text-[10px] font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full">
+                              {p.category}
+                            </span>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${stMeta.cls}`}>
+                              {stMeta.label}
+                            </span>
+                            {p.tenant_id && tenantBrandMap.get(p.tenant_id) && (
+                              <span className="text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200 px-2 py-0.5 rounded-full">
+                                {tenantBrandMap.get(p.tenant_id)}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-500 block">
+                            {p.city}/{p.state}
+                            {p.registration_code ? ` · Reg: ${p.registration_code}` : ''}
+                            {p.phone ? ` · ${p.phone}` : ''}
+                            {p.pix_key ? ` · PIX: ${p.pix_key}` : ''}
                           </span>
                         </div>
-                        <span className="text-[11px] text-slate-500 block">
-                          {p.city}/{p.state}
-                          {p.registration_code ? ` · Reg: ${p.registration_code}` : ''}
-                          {p.phone ? ` · ${p.phone}` : ''}
-                          {p.pix_key ? ` · PIX: ${p.pix_key}` : ''}
-                        </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {p.approval_status !== 'APPROVED' ? (

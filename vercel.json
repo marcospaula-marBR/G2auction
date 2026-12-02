@@ -17,6 +17,9 @@
     },
     "api/import-caixa-csv.js": {
       "maxDuration": 60
+    },
+    "api/notify-partner-status.js": {
+      "maxDuration": 30
     }
   },
   "headers": [

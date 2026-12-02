@@ -37,6 +37,7 @@ export interface DbPartnerRecord {
   phone: string | null;
   email: string | null;
   specialty: string | null;
+  avatar_url?: string | null;
   trust_score: number;
   rating: number;
   completed_jobs_count: number;
@@ -45,6 +46,44 @@ export interface DbPartnerRecord {
   approval_status: PartnerApprovalDb;
   created_at: string;
   updated_at: string;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const DEFAULT_PARTNER_AVATAR =
+  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'><rect width='120' height='120' rx='24' fill='%23e2e8f0'/><circle cx='60' cy='46' r='20' fill='%2394a3b8'/><path d='M24 106c4-22 20-32 36-32s32 10 36 32' fill='%2394a3b8'/></svg>";
+
+function avatarCacheKey(tenantId?: string | null): string {
+  return `g2_partner_avatars_${tenantId || 'global'}`;
+}
+
+export function cachePartnerAvatar(tenantId: string | null | undefined, partnerId: string, avatarUrl?: string | null): void {
+  if (typeof localStorage === 'undefined' || !partnerId) return;
+  try {
+    const key = avatarCacheKey(tenantId);
+    const raw = localStorage.getItem(key);
+    const map = raw ? JSON.parse(raw) : {};
+    if (avatarUrl) {
+      map[partnerId] = avatarUrl;
+    } else {
+      delete map[partnerId];
+    }
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function readCachedPartnerAvatar(tenantId: string | null | undefined, partnerId: string): string | null {
+  if (typeof localStorage === 'undefined' || !partnerId) return null;
+  try {
+    const raw = localStorage.getItem(avatarCacheKey(tenantId));
+    if (!raw) return null;
+    const map = JSON.parse(raw);
+    return typeof map?.[partnerId] === 'string' && map[partnerId] ? map[partnerId] : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface DbTenantRecord {
@@ -102,6 +141,11 @@ export function dbPartnerToUiPartner(row: DbPartnerRecord): Partner {
       ? 'SUSPENSO'
       : 'EM_HOMOLOGACAO';
 
+  const resolvedAvatar =
+    (row.avatar_url && row.avatar_url.trim()) ||
+    readCachedPartnerAvatar(row.tenant_id, row.id) ||
+    DEFAULT_PARTNER_AVATAR;
+
   return {
     id: row.id,
     name: row.name,
@@ -113,8 +157,7 @@ export function dbPartnerToUiPartner(row: DbPartnerRecord): Partner {
     onTimeRate: 98,
     trustScore: Number(row.trust_score || 85),
     phone: row.phone || '(Não informado)',
-    avatar:
-      'https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=400&q=80',
+    avatar: resolvedAvatar,
     specialty: row.specialty || `Especialista credenciado (${row.category}).`,
     verified: row.approval_status === 'APPROVED',
     registrationCode: row.registration_code || undefined,
@@ -124,6 +167,8 @@ export function dbPartnerToUiPartner(row: DbPartnerRecord): Partner {
     approvalStatus,
     dbStatus: row.approval_status,
     source: 'supabase',
+    tenantId: row.tenant_id || undefined,
+    userId: row.user_id || undefined,
     email: row.email || undefined,
     pixKey: row.pix_key || undefined,
     services: [
@@ -203,17 +248,23 @@ export async function removeAdminStakeholderMembership(
 // =====================================================================
 // 2. PARCEIROS / ESPECIALISTAS (PUBLIC.PARTNERS)
 // =====================================================================
-export async function fetchPartnersFromSupabase(): Promise<{
+export async function fetchPartnersFromSupabase(tenantId?: string | null): Promise<{
   ok: boolean;
   partners: DbPartnerRecord[];
   error?: string;
 }> {
   if (!supabase) return { ok: false, partners: [], error: 'Supabase não configurado.' };
   try {
-    const { data, error } = await supabase
+    let query = supabase
       .from('partners')
       .select('*')
       .order('created_at', { ascending: false });
+
+    if (tenantId && UUID_REGEX.test(tenantId)) {
+      query = query.eq('tenant_id', tenantId);
+    }
+
+    const { data, error } = await query;
     if (error) return { ok: false, partners: [], error: error.message };
     const partners: DbPartnerRecord[] = Array.isArray(data)
       ? data.map((r: any) => ({
@@ -229,6 +280,11 @@ export async function fetchPartnersFromSupabase(): Promise<{
   }
 }
 
+function isMissingAvatarColumnError(message?: string): boolean {
+  const low = String(message || '').toLowerCase();
+  return low.includes('avatar_url') && (low.includes('does not exist') || low.includes('schema cache') || low.includes('column'));
+}
+
 export async function createPartnerInSupabase(payload: {
   tenantId?: string | null;
   userId?: string | null;
@@ -241,33 +297,57 @@ export async function createPartnerInSupabase(payload: {
   email?: string;
   specialty?: string;
   pixKey?: string;
+  avatarUrl?: string | null;
   approvalStatus?: PartnerApprovalDb;
 }): Promise<{ ok: boolean; partner?: DbPartnerRecord; error?: string }> {
   if (!supabase) return { ok: false, error: 'Supabase não configurado.' };
-  const isUuid = Boolean(
-    payload.tenantId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.tenantId)
-  );
+  const resolvedTenantId =
+    payload.tenantId && UUID_REGEX.test(payload.tenantId) ? payload.tenantId : null;
+  const baseRow: Record<string, any> = {
+    tenant_id: resolvedTenantId,
+    user_id: payload.userId || null,
+    name: payload.name.trim(),
+    category: payload.category,
+    registration_code: payload.registrationCode?.trim() || null,
+    city: payload.city.trim(),
+    state: payload.state.trim().toUpperCase().slice(0, 2) || 'SP',
+    phone: payload.phone?.trim() || null,
+    email: payload.email?.trim() || null,
+    specialty: payload.specialty?.trim() || null,
+    pix_key: payload.pixKey?.trim() || null,
+    approval_status: payload.approvalStatus || 'PENDING',
+  };
+
+  if (payload.avatarUrl) {
+    baseRow.avatar_url = payload.avatarUrl;
+  }
+
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('partners')
-      .insert({
-        tenant_id: isUuid ? payload.tenantId : null,
-        user_id: payload.userId || null,
-        name: payload.name.trim(),
-        category: payload.category,
-        registration_code: payload.registrationCode?.trim() || null,
-        city: payload.city.trim(),
-        state: payload.state.trim().toUpperCase().slice(0, 2) || 'SP',
-        phone: payload.phone?.trim() || null,
-        email: payload.email?.trim() || null,
-        specialty: payload.specialty?.trim() || null,
-        pix_key: payload.pixKey?.trim() || null,
-        approval_status: payload.approvalStatus || 'PENDING',
-      })
+      .insert(baseRow)
       .select('*')
       .single();
+
+    if (error && baseRow.avatar_url !== undefined && isMissingAvatarColumnError(error.message)) {
+      const retryRow = { ...baseRow };
+      delete retryRow.avatar_url;
+      const retry = await supabase.from('partners').insert(retryRow).select('*').single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error || !data) return { ok: false, error: error?.message || 'Erro ao criar parceiro.' };
-    return { ok: true, partner: data as DbPartnerRecord };
+    if (payload.avatarUrl) {
+      cachePartnerAvatar(resolvedTenantId, data.id, payload.avatarUrl);
+    }
+    return {
+      ok: true,
+      partner: {
+        ...(data as DbPartnerRecord),
+        avatar_url: (data as DbPartnerRecord).avatar_url || payload.avatarUrl || null,
+      },
+    };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Exceção ao criar parceiro.' };
   }
@@ -285,9 +365,11 @@ export async function updatePartnerInSupabase(
     email: string | null;
     specialty: string | null;
     pix_key: string | null;
+    avatar_url: string | null;
     approval_status: PartnerApprovalDb;
     trust_score: number;
-  }>
+  }>,
+  tenantIdForCache?: string | null
 ): Promise<{ ok: boolean; partner?: DbPartnerRecord; error?: string }> {
   if (!supabase) return { ok: false, error: 'Supabase não configurado.' };
   try {
@@ -298,16 +380,78 @@ export async function updatePartnerInSupabase(
     if (typeof cleanPatch.state === 'string') {
       cleanPatch.state = cleanPatch.state.trim().toUpperCase().slice(0, 2);
     }
-    const { data, error } = await supabase
+
+    let { data, error } = await supabase
       .from('partners')
       .update(cleanPatch)
       .eq('id', partnerId)
       .select('*')
       .single();
+
+    if (error && 'avatar_url' in cleanPatch && isMissingAvatarColumnError(error.message)) {
+      const retryPatch = { ...cleanPatch };
+      delete retryPatch.avatar_url;
+      const retry = await supabase
+        .from('partners')
+        .update(retryPatch)
+        .eq('id', partnerId)
+        .select('*')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error || !data) return { ok: false, error: error?.message || 'Erro ao atualizar parceiro.' };
-    return { ok: true, partner: data as DbPartnerRecord };
+    if ('avatar_url' in patch) {
+      cachePartnerAvatar(tenantIdForCache ?? (data as DbPartnerRecord).tenant_id, partnerId, patch.avatar_url);
+    }
+    return {
+      ok: true,
+      partner: {
+        ...(data as DbPartnerRecord),
+        avatar_url:
+          (data as DbPartnerRecord).avatar_url ??
+          ('avatar_url' in patch ? patch.avatar_url : null),
+      },
+    };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Exceção ao atualizar parceiro.' };
+  }
+}
+
+export async function notifyPartnerValidationEvent(payload: {
+  event: 'PARTNER_SUBMITTED' | 'PARTNER_APPROVED' | 'PARTNER_SUSPENDED';
+  partner: {
+    name: string;
+    category?: string;
+    role?: string;
+    city?: string;
+    state?: string;
+    registrationCode?: string;
+    phone?: string;
+    email?: string;
+  };
+  tenantBrandName: string;
+  tenantSupportEmail?: string;
+}): Promise<{ ok: boolean; emailed: boolean; channel?: string; reason?: string }> {
+  try {
+    const resp = await fetch('/api/notify-partner-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...payload,
+        appUrl: typeof window !== 'undefined' ? window.location.origin : 'https://g2auction.vercel.app',
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    return {
+      ok: Boolean(resp.ok && data?.ok !== false),
+      emailed: Boolean(data?.emailed),
+      channel: data?.channel,
+      reason: data?.reason,
+    };
+  } catch {
+    return { ok: false, emailed: false, channel: 'in_app_only' };
   }
 }
 

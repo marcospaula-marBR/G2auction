@@ -150,6 +150,7 @@ export interface Property {
 
 export interface LedgerEntry {
   id: string;
+  tenantId?: string;
   propertyId: string;
   category: 'Arrematação' | 'Comissão Leiloeiro' | 'ITBI' | 'Escritura & Cartório' | 'Honorários Advocatícios' | 'Mão de Obra Reforma' | 'Materiais Reforma' | 'Desocupação' | 'IPTU / Condomínio' | 'Outros';
   amount: number;
@@ -158,6 +159,30 @@ export interface LedgerEntry {
   description: string;
   provenance: 'VOICE_REGISTERED' | 'DOCUMENT_EXTRACTED' | 'MANUAL';
   invoiceUrl?: string;
+  source?: 'supabase' | 'local';
+}
+
+export interface RenovationItem {
+  id: string;
+  tenantId?: string;
+  propertyId: string;
+  category: string;
+  task: string;
+  estimatedCost: number;
+  status: 'Pendente' | 'Em Andamento' | 'Concluído';
+  assignedContractor: string;
+  source?: 'supabase' | 'local';
+}
+
+export interface RenovationPhoto {
+  id: string;
+  tenantId?: string;
+  propertyId: string;
+  label: string;
+  stage: 'ANTES' | 'EM_REFORMA' | 'DEPOIS';
+  imageDataUrl: string;
+  createdAt: string;
+  source?: 'supabase' | 'local';
 }
 
 export interface PartnerService {
@@ -200,6 +225,8 @@ export interface Partner {
   splitReady?: boolean;
   approvalStatus?: 'HOMOLOGADO' | 'EM_HOMOLOGACAO' | 'SUSPENSO';
   source?: 'supabase' | 'demo';
+  tenantId?: string;
+  userId?: string;
   email?: string;
   pixKey?: string;
   dbStatus?: 'PENDING' | 'APPROVED' | 'SUSPENDED';
