@@ -34,11 +34,12 @@ function badgeColor(level?: string): { bg: string; fg: string; border: string } 
     up === 'ALTA' ||
     up === 'EXCELENTE' ||
     up === 'POSITIVA' ||
-    up === 'COMPRAR'
+    up === 'COMPRAR' ||
+    up === 'SUBAVALIADO'
   ) {
     return { bg: '#ecfdf5', fg: '#065f46', border: '#a7f3d0' };
   }
-  if (up === 'BOM') {
+  if (up === 'BOM' || up === 'COMPATIVEL') {
     return { bg: '#e0f2fe', fg: '#075985', border: '#7dd3fc' };
   }
   if (
@@ -47,7 +48,8 @@ function badgeColor(level?: string): { bg: string; fg: string; border: string } 
     up === 'BAIXA' ||
     up === 'ALTO_RISCO' ||
     up === 'NEGATIVA' ||
-    up === 'EVITAR'
+    up === 'EVITAR' ||
+    up === 'SOBREAVALIADO'
   ) {
     return { bg: '#fef2f2', fg: '#991b1b', border: '#fecaca' };
   }
@@ -64,7 +66,10 @@ function pillHtml(label: string, toneLevel?: string): string {
   )}</span>`;
 }
 
-export function computePropertyViabilityForReport(rawProperty: any) {
+export function computePropertyViabilityForReport(
+  rawProperty: any,
+  dossier?: LocationAiDossier | null
+) {
   const isAdapted =
     typeof rawProperty?.address === 'object' && rawProperty?.address !== null;
   const adapted = isAdapted
@@ -73,6 +78,7 @@ export function computePropertyViabilityForReport(rawProperty: any) {
 
   const auctionVals = getAuctionValues(rawProperty || adapted);
   const gfInfo = extractPropertyGarageAndFloor(rawProperty || adapted);
+  const mv = dossier?.marketValuation || null;
 
   const rawOffer =
     Number(
@@ -97,6 +103,44 @@ export function computePropertyViabilityForReport(rawProperty: any) {
   const appraisalValue = rawAppraisal > 0 ? rawAppraisal : Math.round(rawOffer * 1.35);
   const offerPrice = rawOffer > 0 ? rawOffer : Math.round(appraisalValue * 0.65);
 
+  const areaM2 = Number(
+    rawProperty?.area ||
+      rawProperty?.private_area ||
+      rawProperty?.total_area ||
+      mv?.areaM2 ||
+      adapted.area ||
+      0
+  );
+
+  const regionalEstimatedValue =
+    mv?.estimatedMarketValue && mv.estimatedMarketValue > 0
+      ? Number(mv.estimatedMarketValue)
+      : mv?.pricePerM2Avg && mv.pricePerM2Avg > 0 && areaM2 > 0
+      ? Math.round(mv.pricePerM2Avg * areaM2)
+      : null;
+
+  const useRegionalMarketAsBase = Boolean(
+    regionalEstimatedValue &&
+      regionalEstimatedValue > 0 &&
+      (mv?.valuationSource === 'PESQUISA_WEB_IA' ||
+        rawAppraisal <= 0 ||
+        rawAppraisal === rawOffer ||
+        mv?.bankEvaluationVerdict === 'SUBAVALIADO' ||
+        mv?.bankEvaluationVerdict === 'SOBREAVALIADO')
+  );
+
+  const referenceMarketValue = useRegionalMarketAsBase
+    ? regionalEstimatedValue!
+    : appraisalValue > 0
+    ? appraisalValue
+    : Math.max(1, offerPrice);
+
+  const referenceMarketBasis = useRegionalMarketAsBase
+    ? mv?.valuationSource === 'PESQUISA_WEB_IA'
+      ? `Mercado Regional Est. (R$ ${Number(mv?.pricePerM2Avg || 0).toLocaleString('pt-BR')}/m²)`
+      : `Mediana Base G2 (R$ ${Number(mv?.pricePerM2Avg || 0).toLocaleString('pt-BR')}/m²)`
+    : 'Avaliação Oficial';
+
   const discountPct =
     appraisalValue > 0 && offerPrice > 0 && appraisalValue >= offerPrice
       ? Math.round(((appraisalValue - offerPrice) / appraisalValue) * 100)
@@ -107,10 +151,15 @@ export function computePropertyViabilityForReport(rawProperty: any) {
             0
         );
 
+  const realDiscountVsMarketPct =
+    regionalEstimatedValue && regionalEstimatedValue > 0 && offerPrice > 0
+      ? Math.round(((regionalEstimatedValue - offerPrice) / regionalEstimatedValue) * 100)
+      : null;
+
   const safeAdapted = {
     ...adapted,
     secondAuctionPrice: offerPrice > 0 ? offerPrice : 1,
-    estimatedMarketPrice: appraisalValue > 0 ? appraisalValue : Math.max(1, offerPrice),
+    estimatedMarketPrice: referenceMarketValue > 0 ? referenceMarketValue : Math.max(1, offerPrice),
     renovationEstimate:
       Number(adapted.renovationEstimate) >= 0
         ? Number(adapted.renovationEstimate)
@@ -159,7 +208,10 @@ export function computePropertyViabilityForReport(rawProperty: any) {
     offerPrice + auctioneerFee + itbiRegistry + debtsToPay + renovation + legalCosts + holdingCosts;
   const saleCommissionBase = Math.round(safeAdapted.estimatedMarketPrice * 0.05);
 
-  const estimatedMonthlyRent = Math.round(safeAdapted.estimatedMarketPrice * 0.005);
+  const estimatedMonthlyRent =
+    mv?.rentPerM2Avg && areaM2 > 0
+      ? Math.round(mv.rentPerM2Avg * areaM2)
+      : Math.round(safeAdapted.estimatedMarketPrice * 0.005);
   const grossAnnualYieldPct =
     offerPrice > 0
       ? Number((((estimatedMonthlyRent * 12) / offerPrice) * 100).toFixed(1))
@@ -167,13 +219,6 @@ export function computePropertyViabilityForReport(rawProperty: any) {
 
   const benchmarks = calculateBenchmarkReturns(Math.max(1, totalInvestedBase), 10);
 
-  const areaM2 = Number(
-    rawProperty?.area ||
-      rawProperty?.private_area ||
-      rawProperty?.total_area ||
-      adapted.area ||
-      0
-  );
   const pricePerM2Offer = areaM2 > 0 && offerPrice > 0 ? Math.round(offerPrice / areaM2) : null;
   const pricePerM2Appraisal =
     areaM2 > 0 && appraisalValue > 0 ? Math.round(appraisalValue / areaM2) : null;
@@ -260,6 +305,13 @@ export function computePropertyViabilityForReport(rawProperty: any) {
       appraisalValue,
       offerPrice,
       discountPct: Math.max(0, discountPct),
+      regionalEstimatedValue,
+      regionalPricePerM2Avg: mv?.pricePerM2Avg || null,
+      regionalPricePerM2Min: mv?.pricePerM2Min || null,
+      regionalPricePerM2Max: mv?.pricePerM2Max || null,
+      realDiscountVsMarketPct,
+      bankEvaluationVerdict: mv?.bankEvaluationVerdict || null,
+      bankEvaluationNote: mv?.bankEvaluationNote || null,
       firstAuctionValue: auctionVals.firstAuctionValue,
       secondAuctionValue: auctionVals.secondAuctionValue,
       formattedFirstDate: auctionVals.formattedFirstAuctionDate || null,
@@ -271,6 +323,9 @@ export function computePropertyViabilityForReport(rawProperty: any) {
       maxBid,
       scenarios,
       baseScenario,
+      referenceMarketValue,
+      referenceMarketBasis,
+      useRegionalMarketAsBase,
       costBreakdown: {
         offerPrice,
         auctioneerFee,
@@ -297,7 +352,7 @@ export function buildLocationFullReportHtml(
   dossier: LocationAiDossier,
   tenant: TenantConfig
 ): string {
-  const { propertyInfo, offerInfo, viability } = computePropertyViabilityForReport(property);
+  const { propertyInfo, offerInfo, viability } = computePropertyViabilityForReport(property, dossier);
 
   const originPrefix = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
   const logoSrc =
@@ -620,8 +675,12 @@ export function buildLocationFullReportHtml(
             }</span>
           </div>
           <div class="kpi">
-            <span class="kpi-label">Deságio Aparente</span>
-            <span class="kpi-val">${offerInfo.discountPct}% OFF</span>
+            <span class="kpi-label">Deságio Aparente / Real</span>
+            <span class="kpi-val">${offerInfo.discountPct}% OFF${
+    typeof offerInfo.realDiscountVsMarketPct === 'number'
+      ? ` <small style="font-size:9px;color:#065f46;">(${offerInfo.realDiscountVsMarketPct}% vs m²)</small>`
+      : ''
+  }</span>
             <span class="kpi-sub">${
               offerInfo.formattedSecondDate || offerInfo.formattedFirstDate
                 ? `Data: ${escapeHtml(offerInfo.formattedSecondDate || offerInfo.formattedFirstDate)}`
@@ -667,6 +726,49 @@ export function buildLocationFullReportHtml(
       </div>
     </div>
     ${
+      offerInfo.regionalPricePerM2Avg
+        ? `<div class="subcard" style="margin-top:8px;background:#f0fdf4;border-color:#bbf7d0;">
+            <div class="subcard-head">
+              <strong>Confronto: Avaliação Banco/Leiloeiro vs Mercado Regional (R$/m²)</strong>
+              ${
+                offerInfo.bankEvaluationVerdict && offerInfo.bankEvaluationVerdict !== 'SEM_DADOS'
+                  ? pillHtml(`Banco/Leiloeiro: ${offerInfo.bankEvaluationVerdict}`, offerInfo.bankEvaluationVerdict)
+                  : ''
+              }
+            </div>
+            <p>
+              <strong>Mercado Regional Est.:</strong> R$ ${offerInfo.regionalPricePerM2Avg.toLocaleString(
+                'pt-BR'
+              )}/m²
+              ${
+                offerInfo.regionalPricePerM2Min && offerInfo.regionalPricePerM2Max
+                  ? `(faixa R$ ${offerInfo.regionalPricePerM2Min.toLocaleString(
+                      'pt-BR'
+                    )} – R$ ${offerInfo.regionalPricePerM2Max.toLocaleString('pt-BR')}/m²)`
+                  : ''
+              }
+              ${
+                offerInfo.regionalEstimatedValue
+                  ? ` · <strong>Valor de Mercado Estimado:</strong> ${escapeHtml(
+                      formatCurrencyBRL(offerInfo.regionalEstimatedValue)
+                    )}`
+                  : ''
+              }
+              ${
+                typeof offerInfo.realDiscountVsMarketPct === 'number'
+                  ? ` · <strong>Deságio Real vs Mercado:</strong> ${offerInfo.realDiscountVsMarketPct}% OFF`
+                  : ''
+              }
+            </p>
+            ${
+              offerInfo.bankEvaluationNote
+                ? `<p style="color:#166534;">${escapeHtml(offerInfo.bankEvaluationNote)}</p>`
+                : ''
+            }
+          </div>`
+        : ''
+    }
+    ${
       propertyInfo.descriptionClean
         ? `<div style="margin-top:6px;color:#475569;"><strong>Descrição Oficial:</strong> ${escapeHtml(
             propertyInfo.descriptionClean
@@ -677,6 +779,13 @@ export function buildLocationFullReportHtml(
 
   <h2>2. Análise de Viabilidade Financeira</h2>
   <div class="card">
+    <div style="margin-bottom:7px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+      <span class="pill" style="background:${
+        viability.useRegionalMarketAsBase ? '#ecfdf5;color:#065f46;border-color:#a7f3d0' : '#f1f5f9'
+      };">Base de Revenda Utilizada: ${escapeHtml(viability.referenceMarketBasis)} (${escapeHtml(
+    formatCurrencyBRL(viability.referenceMarketValue)
+  )})</span>
+    </div>
     <div class="grid-4" style="margin-bottom:8px;">
       <div class="kpi">
         <span class="kpi-label">Lance Máximo Seguro (30% ROI)</span>
@@ -739,7 +848,7 @@ export function buildLocationFullReportHtml(
             <tr class="highlight-row"><td><strong>Capital Total Investido</strong></td><td style="text-align:right"><strong>${escapeHtml(
               formatCurrencyBRL(viability.costBreakdown.totalInvestedBase)
             )}</strong></td></tr>
-            <tr><td>Comissão de Revenda Est. (5% s/ avaliação)</td><td style="text-align:right">${escapeHtml(
+            <tr><td>Comissão de Revenda Est. (5% s/ base revenda)</td><td style="text-align:right">${escapeHtml(
               formatCurrencyBRL(viability.costBreakdown.saleCommissionBase)
             )}</td></tr>
           </tbody>

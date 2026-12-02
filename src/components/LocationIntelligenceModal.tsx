@@ -21,9 +21,11 @@ import {
   RefreshCw,
   Landmark,
   Printer,
+  Scale,
 } from 'lucide-react';
 import { useTenant } from '../config/tenant';
 import { openLocationFullReportPdf } from '../utils/locationFullReportPdf';
+import { buildPropertyPortalLinks } from '../utils/portalLinksHelper';
 
 export interface LocationAiDossier {
   generatedAt: string;
@@ -52,7 +54,29 @@ export interface LocationAiDossier {
   internalStats?: {
     cityActiveCount: number;
     neighborhoodActiveCount: number;
+    cityMedianPerM2?: number | null;
+    citySampleSize?: number;
+    neighborhoodMedianPerM2?: number | null;
+    neighborhoodSampleSize?: number;
   };
+  marketValuation?: {
+    pricePerM2Min?: number | null;
+    pricePerM2Avg?: number | null;
+    pricePerM2Max?: number | null;
+    rentPerM2Avg?: number | null;
+    valuationSource?: 'PESQUISA_WEB_IA' | 'BASE_G2_BAIRRO' | 'BASE_G2_CIDADE' | 'SEM_REFERENCIA' | string;
+    sourceBasis?: string;
+    areaM2?: number | null;
+    offerPrice?: number | null;
+    offerPerM2?: number | null;
+    bankAppraisal?: number | null;
+    bankAppraisalPerM2?: number | null;
+    estimatedMarketValue?: number | null;
+    realDiscountVsMarketPct?: number | null;
+    bankVsMarketDeltaPct?: number | null;
+    bankEvaluationVerdict?: 'SUBAVALIADO' | 'COMPATIVEL' | 'SOBREAVALIADO' | 'SEM_DADOS' | string;
+    bankEvaluationNote?: string;
+  } | null;
   officialLinks?: {
     ibgePanoramaUrl?: string | null;
     sspSpUrl?: string | null;
@@ -110,19 +134,37 @@ export interface LocationAiDossier {
 
 function getRiskBadgeStyle(level?: string): string {
   const up = String(level || '').toUpperCase();
-  if (up === 'BAIXO' || up === 'ALTA' || up === 'EXCELENTE' || up === 'POSITIVA') {
+  if (
+    up === 'BAIXO' ||
+    up === 'ALTA' ||
+    up === 'EXCELENTE' ||
+    up === 'POSITIVA' ||
+    up === 'SUBAVALIADO'
+  ) {
     return 'bg-emerald-50 text-emerald-800 border-emerald-200';
   }
-  if (up === 'BOM') {
+  if (up === 'BOM' || up === 'COMPATIVEL') {
     return 'bg-sky-50 text-sky-800 border-sky-200';
   }
-  if (up === 'ALTO' || up === 'CRITICO' || up === 'BAIXA' || up === 'ALTO_RISCO' || up === 'NEGATIVA') {
+  if (
+    up === 'ALTO' ||
+    up === 'CRITICO' ||
+    up === 'BAIXA' ||
+    up === 'ALTO_RISCO' ||
+    up === 'NEGATIVA' ||
+    up === 'SOBREAVALIADO'
+  ) {
     return 'bg-red-50 text-red-800 border-red-200';
   }
   if (up === 'SEM_REGISTRO' || up === 'SEM_DADOS') {
     return 'bg-slate-100 text-slate-700 border-slate-300';
   }
   return 'bg-amber-50 text-amber-800 border-amber-200';
+}
+
+function formatBrlWhole(val?: number | null): string {
+  if (!val || !Number.isFinite(val) || val <= 0) return 'N/I';
+  return `R$ ${Math.round(val).toLocaleString('pt-BR')}`;
 }
 
 function formatRiskLabel(level?: string): string {
@@ -237,6 +279,7 @@ export const LocationIntelligencePanel: React.FC<{
     dossier?.officialLinks?.ibgePanoramaUrl || dossier?.ibge?.panoramaUrl || null;
   const sspSpHref = dossier?.officialLinks?.sspSpUrl || null;
   const mapsHref = dossier?.officialLinks?.mapsUrl || null;
+  const portalLinks = property ? buildPropertyPortalLinks(property) : null;
 
   return (
     <div className="space-y-4 text-xs">
@@ -379,6 +422,162 @@ export const LocationIntelligencePanel: React.FC<{
               </div>
             )}
           </div>
+
+          {/* Avaliação Regional de R$/m² & Confronto vs Avaliação Banco/Leiloeiro */}
+          {dossier.marketValuation && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-black text-slate-900 text-xs uppercase flex items-center gap-1.5">
+                  <Scale className="w-4 h-4 text-orange-600" />
+                  <span>Avaliação de Mercado da Região (Indicador R$/m²)</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                    {dossier.marketValuation.valuationSource === 'PESQUISA_WEB_IA'
+                      ? 'Fonte: Pesquisa Web IA'
+                      : dossier.marketValuation.valuationSource === 'BASE_G2_BAIRRO'
+                      ? 'Fonte: Mediana Base G2 (Bairro)'
+                      : dossier.marketValuation.valuationSource === 'BASE_G2_CIDADE'
+                      ? 'Fonte: Mediana Base G2 (Cidade)'
+                      : 'Sem referência automática de m²'}
+                  </span>
+                  {dossier.marketValuation.bankEvaluationVerdict &&
+                    dossier.marketValuation.bankEvaluationVerdict !== 'SEM_DADOS' && (
+                      <span
+                        className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${getRiskBadgeStyle(
+                          dossier.marketValuation.bankEvaluationVerdict
+                        )}`}
+                      >
+                        Banco/Leiloeiro: {dossier.marketValuation.bankEvaluationVerdict}
+                      </span>
+                    )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-slate-500 block">
+                    Oferta / Lance Atual
+                  </span>
+                  <span className="font-black text-slate-900 text-sm block">
+                    {formatBrlWhole(dossier.marketValuation.offerPrice)}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-600">
+                    {dossier.marketValuation.offerPerM2
+                      ? `${formatBrlWhole(dossier.marketValuation.offerPerM2)}/m²`
+                      : dossier.marketValuation.areaM2
+                      ? `${dossier.marketValuation.areaM2} m²`
+                      : 'm² N/I'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-slate-500 block">
+                    Avaliação Banco / Leiloeiro
+                  </span>
+                  <span className="font-black text-slate-900 text-sm block">
+                    {formatBrlWhole(dossier.marketValuation.bankAppraisal)}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-600">
+                    {dossier.marketValuation.bankAppraisalPerM2
+                      ? `${formatBrlWhole(dossier.marketValuation.bankAppraisalPerM2)}/m²`
+                      : 'Sem avaliação por m²'}
+                  </span>
+                </div>
+
+                <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-emerald-800 block">
+                    Estimativa Mercado Regional
+                  </span>
+                  <span className="font-black text-emerald-950 text-sm block">
+                    {dossier.marketValuation.pricePerM2Avg
+                      ? `${formatBrlWhole(dossier.marketValuation.pricePerM2Avg)}/m²`
+                      : 'N/I'}
+                  </span>
+                  <span className="text-[10px] font-bold text-emerald-900">
+                    {dossier.marketValuation.estimatedMarketValue
+                      ? `Total est.: ${formatBrlWhole(dossier.marketValuation.estimatedMarketValue)}`
+                      : dossier.marketValuation.pricePerM2Min && dossier.marketValuation.pricePerM2Max
+                      ? `Faixa: ${formatBrlWhole(dossier.marketValuation.pricePerM2Min)}–${formatBrlWhole(
+                          dossier.marketValuation.pricePerM2Max
+                        )}/m²`
+                      : 'Consulte os portais'}
+                  </span>
+                </div>
+
+                <div className="bg-orange-50/70 border border-orange-200 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-orange-800 block">
+                    Deságio Real Est. vs Mercado
+                  </span>
+                  <span className="font-black text-orange-950 text-sm block">
+                    {typeof dossier.marketValuation.realDiscountVsMarketPct === 'number'
+                      ? `${dossier.marketValuation.realDiscountVsMarketPct}% OFF`
+                      : 'N/I'}
+                  </span>
+                  <span className="text-[10px] font-bold text-orange-900">
+                    {typeof dossier.marketValuation.rentPerM2Avg === 'number'
+                      ? `Locação est.: ${formatBrlWhole(dossier.marketValuation.rentPerM2Avg)}/m²`
+                      : dossier.marketValuation.pricePerM2Min && dossier.marketValuation.pricePerM2Max
+                      ? `Mín–Máx: ${formatBrlWhole(dossier.marketValuation.pricePerM2Min)}–${formatBrlWhole(
+                          dossier.marketValuation.pricePerM2Max
+                        )}`
+                      : 'Comparativo regional'}
+                  </span>
+                </div>
+              </div>
+
+              {dossier.marketValuation.bankEvaluationNote && (
+                <p className="text-slate-700 leading-relaxed font-medium bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                  {dossier.marketValuation.bankEvaluationNote}
+                  {dossier.marketValuation.sourceBasis ? ` (${dossier.marketValuation.sourceBasis})` : ''}
+                </p>
+              )}
+
+              {portalLinks && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[10px] font-black uppercase text-slate-500 mr-1">
+                    Conferir anúncios ativos na região:
+                  </span>
+                  <a
+                    href={portalLinks.zapUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 font-bold text-[10px] inline-flex items-center gap-1"
+                  >
+                    <span>ZAP Imóveis</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                  <a
+                    href={portalLinks.vivaRealUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 font-bold text-[10px] inline-flex items-center gap-1"
+                  >
+                    <span>VivaReal</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                  <a
+                    href={portalLinks.quintoAndarUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-bold text-[10px] inline-flex items-center gap-1"
+                  >
+                    <span>QuintoAndar</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                  <a
+                    href={portalLinks.olxUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-900 border border-orange-200 font-bold text-[10px] inline-flex items-center gap-1"
+                  >
+                    <span>OLX</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Dados Públicos Oficiais (IBGE + Portais Públicos Oficiais) */}
           {dossier.ibge && (

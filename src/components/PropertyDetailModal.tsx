@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { Property } from '../types/auction';
 import { generateScenarios, formatCurrencyBRL } from '../utils/financial';
 import { cleanCaixaAddressForMaps } from '../utils/addressSanitizer';
-import { X, ShieldCheck, Printer, Calculator, Info, ExternalLink, Droplets, Volume2, MapPin, Navigation, Heart } from 'lucide-react';
+import { X, Printer, Calculator, Info, ExternalLink, MapPin, Navigation, Heart, Globe } from 'lucide-react';
 import { useFavorites } from '../config/favorites';
 import { LocationIntelligencePanel } from './LocationIntelligenceModal';
 
@@ -306,32 +306,54 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
                   </span>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-100/60 text-slate-500 font-extrabold uppercase tracking-wider text-[10px]">
-                        <th className="py-2.5 px-3">Imóvel Comparável</th>
-                        <th className="py-2.5 px-3">Área</th>
-                        <th className="py-2.5 px-3">Distância</th>
-                        <th className="py-2.5 px-3">Preço Anunciado</th>
-                        <th className="py-2.5 px-3">Preço/m²</th>
-                        <th className="py-2.5 px-3">Fonte</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {property.comparables.map((c) => (
-                        <tr key={c.id} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-3 font-bold text-slate-900">{c.title}</td>
-                          <td className="py-2.5 px-3">{c.area} m²</td>
-                          <td className="py-2.5 px-3">{c.distanceMeters} metros</td>
-                          <td className="py-2.5 px-3 font-bold">{formatCurrencyBRL(c.price)}</td>
-                          <td className="py-2.5 px-3 font-extrabold text-emerald-700">{formatCurrencyBRL(c.pricePerM2)}/m²</td>
-                          <td className="py-2.5 px-3 text-slate-400 font-medium">{c.source}</td>
+                {property.comparables.length === 0 ? (
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 text-center space-y-3">
+                    <Globe className="w-8 h-8 text-orange-500 mx-auto" />
+                    <div className="space-y-1">
+                      <h4 className="font-black text-slate-900 text-sm">
+                        Avaliação Regional de R$/m² Sob Demanda
+                      </h4>
+                      <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
+                        Consulte o valor médio de mercado por m² na região, compare com a avaliação do banco/leiloeiro e gere o dossiê completo em PDF pelo padrão unificado de Inteligência Urbana.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('geo')}
+                      className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs inline-flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Globe className="w-4 h-4 text-amber-300" />
+                      <span>Abrir Avaliação de m² da Região &amp; Raio-X IA</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-100/60 text-slate-500 font-extrabold uppercase tracking-wider text-[10px]">
+                          <th className="py-2.5 px-3">Imóvel Comparável</th>
+                          <th className="py-2.5 px-3">Área</th>
+                          <th className="py-2.5 px-3">Distância</th>
+                          <th className="py-2.5 px-3">Preço Anunciado</th>
+                          <th className="py-2.5 px-3">Preço/m²</th>
+                          <th className="py-2.5 px-3">Fonte</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {property.comparables.map((c) => (
+                          <tr key={c.id} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-3 font-bold text-slate-900">{c.title}</td>
+                            <td className="py-2.5 px-3">{c.area} m²</td>
+                            <td className="py-2.5 px-3">{c.distanceMeters} metros</td>
+                            <td className="py-2.5 px-3 font-bold">{formatCurrencyBRL(c.price)}</td>
+                            <td className="py-2.5 px-3 font-extrabold text-emerald-700">{formatCurrencyBRL(c.pricePerM2)}/m²</td>
+                            <td className="py-2.5 px-3 text-slate-400 font-medium">{c.source}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
 
               {/* Explicação da Metodologia de Preço/m² */}
@@ -454,41 +476,7 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
                 </div>
               </div>
 
-              <LocationIntelligencePanel property={property} />
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                
-                {/* Segurança */}
-                <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-2">
-                  <div className="flex items-center space-x-2 text-emerald-600 font-extrabold text-xs">
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Segurança Pública</span>
-                  </div>
-                  <h4 className="font-black text-slate-900 text-base">{property.safetyIndex.level}</h4>
-                  <p className="text-xs text-slate-500 leading-relaxed">{property.safetyIndex.summary}</p>
-                </div>
-
-                {/* Enchente */}
-                <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-2">
-                  <div className="flex items-center space-x-2 text-sky-600 font-extrabold text-xs">
-                    <Droplets className="w-4 h-4" />
-                    <span>Risco Hidrológico</span>
-                  </div>
-                  <h4 className="font-black text-slate-900 text-base">Risco {property.floodRisk.level}</h4>
-                  <p className="text-xs text-slate-500 leading-relaxed">{property.floodRisk.summary}</p>
-                </div>
-
-                {/* Ruído */}
-                <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-2">
-                  <div className="flex items-center space-x-2 text-amber-600 font-extrabold text-xs">
-                    <Volume2 className="w-4 h-4" />
-                    <span>Densidade de Ruído</span>
-                  </div>
-                  <h4 className="font-black text-slate-900 text-base">{property.noiseIndex.level}</h4>
-                  <p className="text-xs text-slate-500 leading-relaxed">{property.noiseIndex.summary}</p>
-                </div>
-
-              </div>
+              <LocationIntelligencePanel property={property} autoRunIfNoCache={true} />
 
             </div>
           )}

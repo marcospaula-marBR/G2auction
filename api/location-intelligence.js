@@ -112,7 +112,7 @@ function extractCondominiumHint(address, title, description) {
   return null;
 }
 
-function normalizePropertyInput(rawProp) {
+export function normalizePropertyInput(rawProp) {
   const isAdapted = typeof rawProp?.address === 'object' && rawProp?.address !== null;
   const uf =
     String(isAdapted ? rawProp.address.state : rawProp?.state || 'SP')
@@ -143,6 +143,31 @@ function normalizePropertyInput(rawProp) {
   const id = rawProp?.id ? String(rawProp.id).trim() : '';
   const condominium = extractCondominiumHint(address, title, description);
 
+  let areaM2 = Number(rawProp?.private_area || rawProp?.total_area || rawProp?.area || 0) || null;
+  if (!areaM2 || areaM2 <= 0) {
+    const mArea = `${title} ${description}`.match(/(\d+(?:[.,]\d+)?)\s*m[²2](?![a-z0-9])/i);
+    if (mArea?.[1]) {
+      const parsedArea = Number(mArea[1].replace(',', '.'));
+      if (Number.isFinite(parsedArea) && parsedArea >= 10 && parsedArea <= 20000) {
+        areaM2 = Math.round(parsedArea * 100) / 100;
+      }
+    }
+  }
+
+  const offerPriceRaw = Number(
+    rawProp?.secondAuctionPrice || rawProp?.current_minimum_value || rawProp?.sale_value || 0
+  );
+  const offerPrice = Number.isFinite(offerPriceRaw) && offerPriceRaw > 0 ? offerPriceRaw : null;
+
+  const bankAppraisalRaw = Number(rawProp?.appraisalValue || rawProp?.appraisal_value || 0);
+  const bankAppraisal =
+    Number.isFinite(bankAppraisalRaw) && bankAppraisalRaw > 0 ? bankAppraisalRaw : null;
+
+  const offerPerM2 =
+    areaM2 && areaM2 > 0 && offerPrice ? Math.round(offerPrice / areaM2) : null;
+  const bankAppraisalPerM2 =
+    areaM2 && areaM2 > 0 && bankAppraisal ? Math.round(bankAppraisal / areaM2) : null;
+
   return {
     id,
     source,
@@ -156,6 +181,11 @@ function normalizePropertyInput(rawProp) {
     description,
     propertyType,
     condominium,
+    areaM2,
+    offerPrice,
+    bankAppraisal,
+    offerPerM2,
+    bankAppraisalPerM2,
   };
 }
 
@@ -269,26 +299,212 @@ async function fetchIbgeCityInfo(city, uf) {
   }
 }
 
+function computeMedian(numbers) {
+  const sorted = numbers
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return Math.round(sorted[mid]);
+  return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+function classifyTypeBucket(rawType) {
+  const t = stripAccents(rawType);
+  if (t.includes('casa') || t.includes('sobrado')) return 'casa';
+  if (t.includes('apart') || t.includes('apto') || t.includes('flat') || t.includes('studio')) {
+    return 'apartamento';
+  }
+  if (t.includes('terreno') || t.includes('lote')) return 'terreno';
+  if (t.includes('comercial') || t.includes('sala') || t.includes('loja') || t.includes('galp')) {
+    return 'comercial';
+  }
+  return 'outro';
+}
+
+function extractPerM2FromRow(row) {
+  const area = Number(row?.private_area || row?.total_area || 0);
+  if (!Number.isFinite(area) || area < 12) return null;
+  const refPrice = Number(row?.appraisal_value || row?.current_minimum_value || row?.sale_value || 0);
+  if (!Number.isFinite(refPrice) || refPrice <= 0) return null;
+  const perM2 = refPrice / area;
+  if (perM2 < 500 || perM2 > 45000) return null;
+  return Math.round(perM2);
+}
+
 async function fetchInternalNeighborhoodStats(supabase, info) {
-  const empty = { cityActiveCount: 0, neighborhoodActiveCount: 0 };
+  const empty = {
+    cityActiveCount: 0,
+    neighborhoodActiveCount: 0,
+    cityMedianPerM2: null,
+    citySampleSize: 0,
+    neighborhoodMedianPerM2: null,
+    neighborhoodSampleSize: 0,
+  };
   if (!supabase || !info.city) return empty;
   try {
     const { data, error } = await supabase
       .from('properties')
-      .select('neighborhood')
+      .select(
+        'neighborhood, property_type, appraisal_value, sale_value, current_minimum_value, private_area, total_area'
+      )
       .eq('status', 'ACTIVE')
       .eq('state', info.uf)
       .ilike('city', `%${info.city}%`)
-      .limit(350);
+      .limit(400);
     if (error || !Array.isArray(data)) return empty;
+
     const normN = stripAccents(info.neighborhood);
-    const nCount = normN
-      ? data.filter((r) => stripAccents(r.neighborhood).includes(normN)).length
-      : 0;
-    return { cityActiveCount: data.length, neighborhoodActiveCount: nCount };
+    const targetBucket = classifyTypeBucket(info.propertyType);
+
+    const neighborhoodRows = normN
+      ? data.filter((r) => stripAccents(r.neighborhood).includes(normN))
+      : [];
+
+    const citySameType = data
+      .filter((r) => classifyTypeBucket(r.property_type) === targetBucket)
+      .map(extractPerM2FromRow)
+      .filter(Boolean);
+    const cityAll = data.map(extractPerM2FromRow).filter(Boolean);
+    const citySamples = citySameType.length >= 3 ? citySameType : cityAll;
+
+    const neighSameType = neighborhoodRows
+      .filter((r) => classifyTypeBucket(r.property_type) === targetBucket)
+      .map(extractPerM2FromRow)
+      .filter(Boolean);
+    const neighAll = neighborhoodRows.map(extractPerM2FromRow).filter(Boolean);
+    const neighSamples = neighSameType.length >= 3 ? neighSameType : neighAll;
+
+    return {
+      cityActiveCount: data.length,
+      neighborhoodActiveCount: neighborhoodRows.length,
+      cityMedianPerM2: computeMedian(citySamples),
+      citySampleSize: citySamples.length,
+      neighborhoodMedianPerM2: computeMedian(neighSamples),
+      neighborhoodSampleSize: neighSamples.length,
+    };
   } catch {
     return empty;
   }
+}
+
+export function computeMarketValuationSummary({ info, internalStats, aiMarketValuation }) {
+  const aiMin = Number(aiMarketValuation?.pricePerM2Min || 0) || null;
+  const aiAvg = Number(aiMarketValuation?.pricePerM2Avg || 0) || null;
+  const aiMax = Number(aiMarketValuation?.pricePerM2Max || 0) || null;
+  const aiRentAvg = Number(aiMarketValuation?.rentPerM2Avg || 0) || null;
+
+  let pricePerM2Avg = aiAvg && aiAvg >= 400 && aiAvg <= 60000 ? Math.round(aiAvg) : null;
+  let pricePerM2Min = aiMin && aiMin >= 300 && aiMin <= 55000 ? Math.round(aiMin) : null;
+  let pricePerM2Max = aiMax && aiMax >= 400 && aiMax <= 75000 ? Math.round(aiMax) : null;
+  let valuationSource = pricePerM2Avg ? 'PESQUISA_WEB_IA' : 'SEM_REFERENCIA';
+  let sourceBasis = String(aiMarketValuation?.sourceBasis || '').trim() || '';
+
+  if (!pricePerM2Avg && internalStats?.neighborhoodMedianPerM2) {
+    pricePerM2Avg = internalStats.neighborhoodMedianPerM2;
+    valuationSource = 'BASE_G2_BAIRRO';
+    sourceBasis = `Mediana de ${internalStats.neighborhoodSampleSize} imóvel(is) ativos na base G2 no bairro ${
+      info.neighborhood || info.city
+    }`;
+  } else if (!pricePerM2Avg && internalStats?.cityMedianPerM2) {
+    pricePerM2Avg = internalStats.cityMedianPerM2;
+    valuationSource = 'BASE_G2_CIDADE';
+    sourceBasis = `Mediana de ${internalStats.citySampleSize} imóvel(is) ativos na base G2 em ${info.city}/${info.uf}`;
+  }
+
+  if (pricePerM2Avg) {
+    if (!pricePerM2Min || pricePerM2Min > pricePerM2Avg) {
+      pricePerM2Min = Math.round(pricePerM2Avg * 0.85);
+    }
+    if (!pricePerM2Max || pricePerM2Max < pricePerM2Avg) {
+      pricePerM2Max = Math.round(pricePerM2Avg * 1.18);
+    }
+    if (!sourceBasis) {
+      sourceBasis = `Pesquisa web de mercado para ${info.propertyType} em ${
+        info.neighborhood ? `${info.neighborhood}, ` : ''
+      }${info.city}/${info.uf}`;
+    }
+  } else {
+    sourceBasis =
+      'Sem referência numérica suficiente de R$/m²; utilize os links dos portais imobiliários abaixo para comparar ofertas similares.';
+  }
+
+  const areaM2 = info.areaM2 || null;
+  const estimatedMarketValue =
+    pricePerM2Avg && areaM2 ? Math.round(pricePerM2Avg * areaM2) : null;
+
+  const realDiscountVsMarketPct =
+    estimatedMarketValue && info.offerPrice && estimatedMarketValue > 0
+      ? Math.round(((estimatedMarketValue - info.offerPrice) / estimatedMarketValue) * 100)
+      : null;
+
+  const bankVsMarketDeltaPct =
+    estimatedMarketValue && info.bankAppraisal && estimatedMarketValue > 0
+      ? Math.round(((info.bankAppraisal - estimatedMarketValue) / estimatedMarketValue) * 100)
+      : null;
+
+  const validVerdicts = ['SUBAVALIADO', 'COMPATIVEL', 'SOBREAVALIADO', 'SEM_DADOS'];
+  const rawVerdict = String(aiMarketValuation?.bankEvaluationVerdict || '')
+    .trim()
+    .toUpperCase();
+  let bankEvaluationVerdict = validVerdicts.includes(rawVerdict) ? rawVerdict : 'SEM_DADOS';
+
+  if (bankVsMarketDeltaPct !== null) {
+    if (bankEvaluationVerdict === 'SEM_DADOS') {
+      if (bankVsMarketDeltaPct <= -15) bankEvaluationVerdict = 'SUBAVALIADO';
+      else if (bankVsMarketDeltaPct >= 15) bankEvaluationVerdict = 'SOBREAVALIADO';
+      else bankEvaluationVerdict = 'COMPATIVEL';
+    }
+  }
+
+  let bankEvaluationNote = String(aiMarketValuation?.bankEvaluationNote || '').trim();
+  if (!bankEvaluationNote) {
+    if (bankVsMarketDeltaPct !== null) {
+      if (bankVsMarketDeltaPct <= -15) {
+        bankEvaluationNote = `Avaliação do banco/leiloeiro está ${Math.abs(
+          bankVsMarketDeltaPct
+        )}% abaixo do mercado regional estimado (R$ ${pricePerM2Avg?.toLocaleString(
+          'pt-BR'
+        )}/m²); oportunidade potencial de margem real superior ao deságio aparente.`;
+      } else if (bankVsMarketDeltaPct >= 15) {
+        bankEvaluationNote = `Atenção: avaliação do banco/leiloeiro está ${bankVsMarketDeltaPct}% acima do mercado regional estimado (R$ ${pricePerM2Avg?.toLocaleString(
+          'pt-BR'
+        )}/m²); risco de falso deságio.`;
+      } else {
+        bankEvaluationNote = `Avaliação do banco/leiloeiro está alinhada com a média regional (diferença de ${
+          bankVsMarketDeltaPct > 0 ? '+' : ''
+        }${bankVsMarketDeltaPct}%).`;
+      }
+    } else if (pricePerM2Avg) {
+      bankEvaluationNote = `Referência regional estimada em R$ ${pricePerM2Avg.toLocaleString(
+        'pt-BR'
+      )}/m² (${
+        valuationSource === 'PESQUISA_WEB_IA' ? 'Pesquisa Web IA' : 'Mediana Base G2'
+      }).`;
+    } else {
+      bankEvaluationNote =
+        'Informe/valide a área privativa (m²) e compare com anúncios ativos do bairro nos portais.';
+    }
+  }
+
+  return {
+    pricePerM2Min,
+    pricePerM2Avg,
+    pricePerM2Max,
+    rentPerM2Avg: aiRentAvg && aiRentAvg > 5 && aiRentAvg < 500 ? Math.round(aiRentAvg) : null,
+    valuationSource,
+    sourceBasis,
+    areaM2,
+    offerPrice: info.offerPrice,
+    offerPerM2: info.offerPerM2,
+    bankAppraisal: info.bankAppraisal,
+    bankAppraisalPerM2: info.bankAppraisalPerM2,
+    estimatedMarketValue,
+    realDiscountVsMarketPct,
+    bankVsMarketDeltaPct,
+    bankEvaluationVerdict,
+    bankEvaluationNote,
+  };
 }
 
 export function buildOfficialLinks(info, ibge) {
@@ -344,6 +560,7 @@ export function buildDeterministicLocationFallback({
     locationLabel: placeLabel,
     ibge,
     internalStats,
+    marketValuation: computeMarketValuationSummary({ info, internalStats, aiMarketValuation: null }),
     officialLinks,
     webSources: [],
     webQueries: [],
@@ -406,7 +623,24 @@ IMÓVEL E LOCALIZAÇÃO ALVO:
 - Endereço / Rua: ${info.address || 'Não informado'}
 - Condomínio / Edifício: ${info.condominium || 'Não informado'}
 - Tipo de Imóvel: ${info.propertyType}
-- Contexto G2Auction: ${internalStats.cityActiveCount} imóveis em leilão na cidade (${internalStats.neighborhoodActiveCount} no bairro)
+- Área / Valores Oficiais da Oferta: ${info.areaM2 ? `${info.areaM2} m²` : 'Área N/I'} | Lance/Oferta: ${
+    info.offerPrice
+      ? `R$ ${info.offerPrice.toLocaleString('pt-BR')}${info.offerPerM2 ? ` (R$ ${info.offerPerM2.toLocaleString('pt-BR')}/m²)` : ''}`
+      : 'N/I'
+  } | Avaliação Banco/Leiloeiro: ${
+    info.bankAppraisal
+      ? `R$ ${info.bankAppraisal.toLocaleString('pt-BR')}${
+          info.bankAppraisalPerM2 ? ` (R$ ${info.bankAppraisalPerM2.toLocaleString('pt-BR')}/m²)` : ''
+        }`
+      : 'N/I'
+  }
+- Contexto G2Auction: ${internalStats.cityActiveCount} imóveis em leilão na cidade (${internalStats.neighborhoodActiveCount} no bairro)${
+    internalStats.neighborhoodMedianPerM2
+      ? ` | Mediana interna bairro: R$ ${internalStats.neighborhoodMedianPerM2.toLocaleString('pt-BR')}/m²`
+      : internalStats.cityMedianPerM2
+      ? ` | Mediana interna cidade: R$ ${internalStats.cityMedianPerM2.toLocaleString('pt-BR')}/m²`
+      : ''
+  }
 
 REGRAS DE PRECISÃO E FONTES:
 - Priorize fontes públicas e oficiais (IBGE, Defesa Civil, CEMADEN, SSP estadual, concessionária local de energia, prefeitura) e informações específicas da cidade/bairro/condomínio.
@@ -420,12 +654,22 @@ PESQUISE NA WEB E AVALIE:
 4. FALTA DE ENERGIA / CONCESSIONÁRIA: Concessionária oficial que atende o município (ex: CPFL, Elektro/Neoenergia, Enel, Light, Cemig, Copel, Celesc) e histórico/ocorrências na região.
 5. ÍNDICE DE SEGURANÇA PÚBLICA: Panorama baseado em dados da SSP estadual, anuários ou ocorrências públicas da cidade/bairro e nota de 0 a 10 (ou null se não houver dado local seguro).
 6. INFRAESTRUTURA URBANA: Comércio (mercados, farmácias, shoppings), transporte público, escolas, hospitais/UPAs e lazer/ruído.
+7. AVALIAÇÃO REGIONAL DO M² (MERCADO REAL): Pesquise no ZAP Imóveis, VivaReal, QuintoAndar, FipeZAP e imobiliárias locais o preço realista por m² de venda (mínimo, médio e máximo) e aluguel/m² para ${info.propertyType} neste bairro/cidade, comparando com a avaliação do banco/leiloeiro para indicar se o banco está SUBAVALIADO, COMPATIVEL ou SOBREAVALIADO (risco de falso deságio).
 
 RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE esta estrutura:
 {
   "overallLocationScore": 76,
   "overallVerdict": "EXCELENTE | BOM | ATENCAO | ALTO_RISCO",
   "executiveSummary": "Síntese objetiva em 2-3 frases integrando liquidez, riscos reais encontrados e infraestrutura",
+  "marketValuation": {
+    "pricePerM2Min": 4800,
+    "pricePerM2Avg": 5800,
+    "pricePerM2Max": 7200,
+    "rentPerM2Avg": 32,
+    "sourceBasis": "Base da estimativa (ex: anúncios ZAP/VivaReal e FipeZAP para o bairro)",
+    "bankEvaluationVerdict": "SUBAVALIADO | COMPATIVEL | SOBREAVALIADO | SEM_DADOS",
+    "bankEvaluationNote": "Comparação objetiva entre a avaliação do banco/leiloeiro e o mercado regional por m²"
+  },
   "liquidity": {
     "rating": "ALTA | MEDIA | BAIXA",
     "avgSaleDaysMin": 90,
@@ -621,7 +865,8 @@ export default async function handler(req, res) {
             cached &&
             cached.aiMode === 'GEMINI_LIVE' &&
             cached.liquidity &&
-            cached.floodRisk
+            cached.floodRisk &&
+            cached.marketValuation
           ) {
             const sanitizedCached = {
               ...cached,
@@ -705,6 +950,11 @@ export default async function handler(req, res) {
           locationLabel: placeLabel,
           ibge,
           internalStats,
+          marketValuation: computeMarketValuationSummary({
+            info,
+            internalStats,
+            aiMarketValuation: aiRes.parsed.marketValuation || null,
+          }),
           officialLinks,
           webSources: aiRes.webSources,
           webQueries: aiRes.webQueries,

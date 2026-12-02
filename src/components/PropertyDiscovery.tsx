@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import type { Property } from '../types/auction';
-import { Search, ShieldCheck, MapPin, ChevronRight, Calculator, Filter, RotateCcw, Building2 } from 'lucide-react';
+import { Search, ShieldCheck, MapPin, ChevronRight, Calculator, Filter, RotateCcw, Building2, Globe } from 'lucide-react';
 import { formatCurrencyBRL } from '../utils/financial';
 import { EditalAnalysisModal } from './EditalAnalysisModal';
 import { PropertyMap } from './PropertyMap';
@@ -10,6 +10,7 @@ interface PropertyDiscoveryProps {
   selectedProperty?: Property;
   onSelectProperty: (property: Property) => void;
   onOpenMaxBid: (property: Property) => void;
+  onOpenLocationIntelligence?: (property: Property) => void;
   viewMode: 'grid' | 'map' | 'split';
   activeMapLayer: 'default' | 'price' | 'flood' | 'safety' | 'noise' | '3d';
   setActiveMapLayer: (layer: 'default' | 'price' | 'flood' | 'safety' | 'noise' | '3d') => void;
@@ -20,6 +21,7 @@ export const PropertyDiscovery: React.FC<PropertyDiscoveryProps> = ({
   selectedProperty,
   onSelectProperty,
   onOpenMaxBid,
+  onOpenLocationIntelligence,
   viewMode,
   activeMapLayer,
   setActiveMapLayer,
@@ -390,6 +392,17 @@ export const PropertyDiscovery: React.FC<PropertyDiscoveryProps> = ({
                       <span>Ficha 360°</span>
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
+                    {onOpenLocationIntelligence && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenLocationIntelligence(property)}
+                        className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs px-3 py-2.5 rounded-xl transition-colors flex items-center gap-1"
+                        title="Raio-X IA, Avaliação R$/m² e Relatório PDF"
+                      >
+                        <Globe className="w-4 h-4 text-orange-600" />
+                        <span>Raio-X IA</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => onOpenMaxBid(property)}
                       className="bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs p-2.5 rounded-xl transition-colors"

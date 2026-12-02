@@ -16,6 +16,7 @@ import { PropertyReportModal } from './PropertyReportModal';
 import { RenovationManager } from './RenovationManager';
 import { WhatsAppSimulator } from './WhatsAppSimulator';
 import { PartnerNetwork } from './PartnerNetwork';
+import { LocationIntelligenceModal } from './LocationIntelligenceModal';
 import { mockParceiros } from '../data/mockParceiros';
 
 import {
@@ -97,6 +98,7 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
   const [showReport, setShowReport] = useState(false);
   const [showWhatsApp, setShowWhatsApp] = useState(false);
   const [showPartnerNetwork, setShowPartnerNetwork] = useState(false);
+  const [showLocationAi, setShowLocationAi] = useState(false);
 
   // Estado dos débitos e lance da jornada
   const [journeyDebts, setJourneyDebts] = useState<{
@@ -470,6 +472,7 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
           onOpenReportModal={() => setShowReport(true)}
           onOpenWhatsAppSimulator={() => setShowWhatsApp(true)}
           onOpenPartnerNetwork={() => setShowPartnerNetwork(true)}
+          onOpenLocationIntelligence={() => setShowLocationAi(true)}
           onNavigateToCatalog={onNavigateToCatalog}
           onNavigateToMap={onNavigateToMap}
         />
@@ -625,6 +628,14 @@ export const JourneyPage: React.FC<JourneyPageProps> = ({
             <PartnerNetwork partners={mockParceiros} />
           </div>
         </div>
+      )}
+
+      {/* MODAL 14: Raio-X IA de Localização, m² Regional & Relatório PDF */}
+      {showLocationAi && (
+        <LocationIntelligenceModal
+          property={property}
+          onClose={() => setShowLocationAi(false)}
+        />
       )}
 
     </div>

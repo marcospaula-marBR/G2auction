@@ -54,6 +54,7 @@ interface JourneyStepPanelProps {
   onOpenReportModal?: () => void;
   onOpenWhatsAppSimulator?: () => void;
   onOpenPartnerNetwork?: () => void;
+  onOpenLocationIntelligence?: () => void;
   onNavigateToCatalog?: () => void;
   onNavigateToMap?: () => void;
 }
@@ -87,6 +88,7 @@ export const JourneyStepPanel: React.FC<JourneyStepPanelProps> = ({
   onOpenReportModal,
   onOpenWhatsAppSimulator,
   onOpenPartnerNetwork,
+  onOpenLocationIntelligence,
   onNavigateToCatalog,
   onNavigateToMap,
 }) => {
@@ -249,6 +251,15 @@ export const JourneyStepPanel: React.FC<JourneyStepPanelProps> = ({
                 <span>[ ⚖️ Estipular Débitos / % Teto ]</span>
               </button>
             )}
+            {onOpenLocationIntelligence && (
+              <button
+                onClick={onOpenLocationIntelligence}
+                className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 font-black text-xs rounded-xl shadow-md flex items-center gap-1.5 transition-all"
+              >
+                <Globe className="w-4 h-4 text-orange-600" />
+                <span>[ 🌍 Raio-X IA, m² da Região &amp; Riscos ]</span>
+              </button>
+            )}
           </div>
         );
 
@@ -262,6 +273,15 @@ export const JourneyStepPanel: React.FC<JourneyStepPanelProps> = ({
               >
                 <Sparkles className="w-4 h-4" />
                 <span>[ 🤖 Gerar Parecer de Risco por IA ]</span>
+              </button>
+            )}
+            {onOpenLocationIntelligence && (
+              <button
+                onClick={onOpenLocationIntelligence}
+                className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 font-black text-xs rounded-xl shadow-md flex items-center gap-1.5 transition-all"
+              >
+                <Globe className="w-4 h-4 text-orange-600" />
+                <span>[ 🌍 Raio-X IA, m² da Região &amp; Riscos ]</span>
               </button>
             )}
           </div>

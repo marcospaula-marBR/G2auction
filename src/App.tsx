@@ -14,6 +14,7 @@ import { JourneyPage } from './components/JourneyPage';
 import { WhiteLabelStudioModal } from './components/WhiteLabelStudioModal';
 import { AuthModal } from './components/AuthModal';
 import { RadarIAModal } from './components/RadarIAModal';
+import { LocationIntelligenceModal } from './components/LocationIntelligenceModal';
 import { TenantProvider, useTenant } from './config/tenant';
 import { AuthProvider, useAuth } from './config/auth';
 import { FavoritesProvider } from './config/favorites';
@@ -39,7 +40,7 @@ import {
 } from './utils/radarMatchEngine';
 import { Wallet, Wrench, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles } from 'lucide-react';
 
-const APP_VERSION = 'v3.25.0';
+const APP_VERSION = 'v3.26.0';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
@@ -138,6 +139,7 @@ function AppContent() {
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isMaxBidOpen, setIsMaxBidOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
+  const [locationAiProperty, setLocationAiProperty] = useState<Property | null>(null);
 
   // Perfil do Radar IA (carregado do Supabase se logado, ou localStorage)
   const [radarProfile, setRadarProfile] = useState<UserRadarProfile>(DEFAULT_RADAR_PROFILE);
@@ -517,6 +519,14 @@ function AppContent() {
           setSelectedProperty(p);
           setActiveMainTab('jornada');
         }}
+        onOpenLocationIntelligence={(p) => {
+          setLocationAiProperty(p);
+        }}
+      />
+
+      <LocationIntelligenceModal
+        property={locationAiProperty}
+        onClose={() => setLocationAiProperty(null)}
       />
 
       {isDetailModalOpen && selectedProperty && (

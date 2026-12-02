@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Bell, X, Smartphone, MessageCircle, Mail, Sparkles, CheckCircle2,
-  Sliders, Target, Download, Send, LogIn, Cloud, ShieldCheck, Route,
+  Sliders, Target, Download, Send, LogIn, Cloud, ShieldCheck, Route, Globe,
 } from 'lucide-react';
 import { useTenant } from '../config/tenant';
 import { useAuth } from '../config/auth';
@@ -32,6 +32,7 @@ interface RadarIAModalProps {
   onOpenAuth: () => void;
   onSelectProperty: (p: Property) => void;
   onOpenJourney: (p: Property) => void;
+  onOpenLocationIntelligence?: (p: Property) => void;
 }
 
 const UFS = ['SP', 'RJ', 'MG', 'PR', 'RS', 'SC', 'BA', 'GO', 'DF', 'PE', 'CE'];
@@ -59,6 +60,7 @@ export const RadarIAModal: React.FC<RadarIAModalProps> = ({
   onOpenAuth,
   onSelectProperty,
   onOpenJourney,
+  onOpenLocationIntelligence,
 }) => {
   const { tenant } = useTenant();
   const { user, isSupabaseConnected } = useAuth();
@@ -655,7 +657,20 @@ export const RadarIAModal: React.FC<RadarIAModalProps> = ({
                         ))}
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onOpenLocationIntelligence && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenLocationIntelligence(m.property);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 font-bold text-[11px] flex items-center gap-1"
+                          >
+                            <Globe className="w-3 h-3 text-orange-600" />
+                            <span>Raio-X IA &amp; Relatório</span>
+                          </button>
+                        )}
                         <button
                           onClick={() => {
                             onClose();
