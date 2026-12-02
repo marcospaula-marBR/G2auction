@@ -140,6 +140,21 @@ function formatGdpBrl(gdpThousandsBrl?: number | null): string {
   return `R$ ${(totalBrl / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
 }
 
+async function parseJsonSafe(resp: Response): Promise<any> {
+  const raw = await resp.text();
+  try {
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {
+      ok: false,
+      error:
+        resp.status === 504
+          ? 'A consulta IA excedeu o tempo limite do servidor (HTTP 504). Tente novamente.'
+          : `Resposta inesperada do servidor (HTTP ${resp.status}). Tente novamente.`,
+    };
+  }
+}
+
 export const LocationIntelligencePanel: React.FC<{
   property: any;
   autoRunIfNoCache?: boolean;
@@ -170,7 +185,7 @@ export const LocationIntelligencePanel: React.FC<{
             cacheOnly: Boolean(opts.cacheOnly),
           }),
         });
-        const data = await resp.json();
+        const data = await parseJsonSafe(resp);
         if (!resp.ok || !data?.ok) {
           if (!opts.cacheOnly) {
             setErrorMsg(data?.error || `Falha HTTP ${resp.status} ao analisar localização.`);
@@ -188,7 +203,7 @@ export const LocationIntelligencePanel: React.FC<{
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ property, forceRefresh: false, cacheOnly: false }),
           });
-          const freshData = await freshResp.json();
+          const freshData = await parseJsonSafe(freshResp);
           if (freshResp.ok && freshData?.ok && freshData.dossier) {
             setDossier(freshData.dossier);
             setFromCache(Boolean(freshData.fromCache));

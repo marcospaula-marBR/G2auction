@@ -227,7 +227,17 @@ export async function generateAiInvestmentReport(params: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
-  const data = await resp.json();
+  const raw = await resp.text();
+  let data: any = null;
+  try {
+    data = raw ? JSON.parse(raw) : null;
+  } catch {
+    throw new Error(
+      resp.status === 504
+        ? 'O relatório IA excedeu o tempo limite do servidor (HTTP 504). Tente selecionar menos imóveis ou tentar novamente.'
+        : `Resposta inesperada do servidor (HTTP ${resp.status}). Tente novamente.`
+    );
+  }
   if (!resp.ok || !data?.ok) {
     throw new Error(data?.error || `Falha HTTP ${resp.status} ao gerar relatório IA.`);
   }

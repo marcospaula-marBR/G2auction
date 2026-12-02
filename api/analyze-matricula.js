@@ -11,6 +11,8 @@ import {
   resolveGeminiApiKey,
   discoverGeminiModels,
   isTerminalAuthError,
+  isThinkingConfigError,
+  buildGemini3GenerationConfig,
   formatQuotaSummary,
   extractGeminiResponseText,
   extractJsonFromGeminiText,
@@ -118,7 +120,13 @@ function buildOfficialUrls({ source, sourcePropertyId, state, matriculaUrl, sour
   return { officialMatriculaUrl, officialPropertyPageUrl };
 }
 
-async function callGeminiAnalyzeMatricula({ apiKey, envContext, pdfBase64, fileName }) {
+async function callGeminiAnalyzeMatricula({
+  apiKey,
+  envContext,
+  pdfBase64,
+  fileName,
+  deadlineMs = Date.now() + 42000,
+}) {
   const discovery = await discoverGeminiModels(apiKey, process.env, envContext);
   if (!discovery.ok && discovery.authError) {
     return { ok: false, errorDetail: discovery.errorDetail };
@@ -156,8 +164,18 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
 }`;
 
   for (const model of modelsToTry) {
-    try {
-      const resp = await fetchWithTimeout(
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs < 4500) {
+      if (attempts.length === 0) {
+        lastErrorDetail = formatGeminiError('TIMEOUT', '', model);
+        attempts.push({ model, status: 'TIMEOUT', detail: lastErrorDetail, raw: '' });
+      }
+      break;
+    }
+
+    const attemptTimeoutMs = Math.max(3000, Math.min(22000, remainingMs - 1000));
+    const postGemini = (omitThinking) =>
+      fetchWithTimeout(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           model
         )}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -179,18 +197,32 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
                 ],
               },
             ],
-            generationConfig: {
+            generationConfig: buildGemini3GenerationConfig({
+              model,
               temperature: 0.1,
-              maxOutputTokens: 4096,
-              responseMimeType: 'application/json',
-            },
+              maxOutputTokens: 3072,
+              useSearch: false,
+              omitThinking,
+            }),
           }),
         },
-        30000
+        attemptTimeoutMs
       );
 
+    try {
+      let resp = await postGemini(false);
+      let errText = '';
       if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
+        errText = await resp.text().catch(() => '');
+        if (isThinkingConfigError(resp.status, errText) && deadlineMs - Date.now() >= 4500) {
+          resp = await postGemini(true);
+          if (!resp.ok) {
+            errText = await resp.text().catch(() => '');
+          }
+        }
+      }
+
+      if (!resp.ok) {
         lastErrorDetail = formatGeminiError(resp.status, errText, model, envContext);
         attempts.push({ model, status: resp.status, detail: lastErrorDetail, raw: errText });
         if (isTerminalAuthError(resp.status, errText)) {
@@ -373,6 +405,7 @@ export default async function handler(req, res) {
       envContext: { envVarName, looksLikeGoogleKey },
       pdfBase64: validPdfBase64,
       fileName,
+      deadlineMs: t0 + 42000,
     });
 
     if (!aiRes || !aiRes.ok || !aiRes.parsed) {

@@ -14,6 +14,8 @@ import {
   resolveGeminiApiKey,
   discoverGeminiModels,
   isTerminalAuthError,
+  isThinkingConfigError,
+  buildGemini3GenerationConfig,
   shouldSkipNonSearchRetryOn429,
   formatQuotaSummary,
   extractGeminiResponseText,
@@ -730,6 +732,7 @@ async function callGeminiCommittee({
   holdingMonths,
   bcbBenchmark,
   customNotes,
+  deadlineMs = Date.now() + 42000,
 }) {
   const discovery = await discoverGeminiModels(apiKey, process.env, envContext);
   if (!discovery.ok && discovery.authError) {
@@ -843,33 +846,55 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
   ]
 }`;
 
-  for (const model of modelsToTry) {
+  outer: for (const model of modelsToTry) {
     for (const useSearch of [true, false]) {
-      try {
-        const body = {
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.25,
-            maxOutputTokens: 8192,
-            ...(!useSearch ? { responseMimeType: 'application/json' } : {}),
-          },
-          ...(useSearch ? { tools: [{ google_search: {} }] } : {}),
-        };
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs < 4500) {
+        if (attempts.length === 0) {
+          lastErrorDetail = formatGeminiError('TIMEOUT', '', model);
+          attempts.push({ model, status: 'TIMEOUT', detail: lastErrorDetail, raw: '' });
+        }
+        break outer;
+      }
 
-        const resp = await fetchWithTimeout(
+      const attemptTimeoutMs = Math.max(3000, Math.min(useSearch ? 20000 : 12000, remainingMs - 1000));
+      const postGemini = (omitThinking) =>
+        fetchWithTimeout(
           `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
             model
           )}:generateContent?key=${encodeURIComponent(apiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: buildGemini3GenerationConfig({
+                model,
+                temperature: 0.25,
+                maxOutputTokens: 6144,
+                useSearch,
+                omitThinking,
+              }),
+              ...(useSearch ? { tools: [{ google_search: {} }] } : {}),
+            }),
           },
-          useSearch ? 24000 : 16000
+          attemptTimeoutMs
         );
 
+      try {
+        let resp = await postGemini(false);
+        let errText = '';
         if (!resp.ok) {
-          const errText = await resp.text().catch(() => '');
+          errText = await resp.text().catch(() => '');
+          if (isThinkingConfigError(resp.status, errText) && deadlineMs - Date.now() >= 4500) {
+            resp = await postGemini(true);
+            if (!resp.ok) {
+              errText = await resp.text().catch(() => '');
+            }
+          }
+        }
+
+        if (!resp.ok) {
           lastErrorDetail = formatGeminiError(resp.status, errText, model, envContext);
           attempts.push({ model, status: resp.status, detail: lastErrorDetail, raw: errText });
           if (isTerminalAuthError(resp.status, errText)) {
@@ -1228,6 +1253,8 @@ export default async function handler(req, res) {
       detail: 'Nenhuma variável Gemini (GEMINI_API_KEY / Gemini_API_Key / GOOGLE_API_KEY) encontrada no ambiente do servidor.',
     };
 
+    const deadlineMs = t0 + 42000;
+
     if (geminiApiKey) {
       const attempt = await callGeminiCommittee({
         apiKey: geminiApiKey,
@@ -1240,6 +1267,7 @@ export default async function handler(req, res) {
         holdingMonths,
         bcbBenchmark,
         customNotes,
+        deadlineMs,
       });
       if (attempt.ok) {
         aiResult = attempt;

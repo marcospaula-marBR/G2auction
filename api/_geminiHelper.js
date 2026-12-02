@@ -165,8 +165,55 @@ export function isTerminalAuthError(status, rawErrorText = '') {
   return false;
 }
 
+export function isThinkingConfigError(status, rawErrorText = '') {
+  return (
+    status === 400 &&
+    /thinkingConfig|thinkingLevel|thinking_config|thinking_level/i.test(String(rawErrorText || ''))
+  );
+}
+
+export function buildGemini3GenerationConfig({
+  model = '',
+  temperature = 0.2,
+  maxOutputTokens = 4096,
+  useSearch = false,
+  omitThinking = false,
+} = {}) {
+  const cfg = {
+    temperature,
+    maxOutputTokens,
+  };
+  if (!useSearch) {
+    cfg.responseMimeType = 'application/json';
+  }
+  if (!omitThinking) {
+    cfg.thinkingConfig = {
+      thinkingLevel: /flash-lite/i.test(String(model || '')) ? 'minimal' : 'low',
+    };
+  }
+  return cfg;
+}
+
+function pickDiverseTopModels(modelsList, limit = 3) {
+  const unique = Array.from(new Set(modelsList.filter((m) => isGemini3OrHigher(m))));
+  if (unique.length <= limit) return unique;
+
+  const picked = [];
+  const firstFlash = unique.find((m) => /flash/i.test(m) && !/flash-lite/i.test(m));
+  if (firstFlash) picked.push(firstFlash);
+
+  const firstFlashLite = unique.find((m) => /flash-lite/i.test(m));
+  if (firstFlashLite && !picked.includes(firstFlashLite)) picked.push(firstFlashLite);
+
+  for (const m of unique) {
+    if (picked.length >= limit) break;
+    if (!picked.includes(m)) picked.push(m);
+  }
+  return picked.slice(0, limit);
+}
+
 export async function discoverGeminiModels(apiKey, env = process.env, envContext = {}) {
-  const staticFallback = getGeminiModelsToTry(env).slice(0, 6);
+  const staticFallback = pickDiverseTopModels(getGeminiModelsToTry(env), 3);
   if (!apiKey) {
     return { ok: true, authError: false, errorDetail: null, models: staticFallback };
   }
@@ -206,15 +253,14 @@ export async function discoverGeminiModels(apiKey, env = process.env, envContext
 
     const data = await resp.json();
     const ranked = rankAndFilterV3Models(data?.models);
-    const combined = Array.from(
-      new Set([
+    const combined = pickDiverseTopModels(
+      [
         ...(envModel && isGemini3OrHigher(envModel) ? [envModel] : []),
         ...ranked,
         ...DEFAULT_MODELS_V3_PLUS,
-      ])
-    )
-      .filter((m) => isGemini3OrHigher(m))
-      .slice(0, 6);
+      ],
+      3
+    );
 
     if (combined.length > 0) {
       MODEL_DISCOVERY_CACHE.set(cacheKey, {

@@ -154,7 +154,19 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
           sourceUrl: property.source_url || propertyPageUrl,
         }),
       });
-      const data = await resp.json();
+      const rawText = await resp.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = {
+          ok: false,
+          error:
+            resp.status === 504
+              ? 'A análise da matrícula excedeu o tempo limite do servidor (HTTP 504). Tente novamente.'
+              : `Resposta inesperada do servidor (HTTP ${resp.status}). Tente novamente.`,
+        };
+      }
       if (data?.ok && data?.analysis) {
         setMatriculaResult({
           analysis: data.analysis,
@@ -232,7 +244,19 @@ export const EditalAnalysisModal: React.FC<EditalAnalysisModalProps> = ({
             fileName: file.name,
           }),
         });
-        const data = await resp.json();
+        const rawText = await resp.text();
+        let data: any = null;
+        try {
+          data = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          data = {
+            ok: false,
+            error:
+              resp.status === 504
+                ? 'A análise da matrícula excedeu o tempo limite do servidor (HTTP 504). Tente novamente.'
+                : `Resposta inesperada do servidor (HTTP ${resp.status}). Tente novamente.`,
+          };
+        }
         if (data?.ok && data?.analysis) {
           setMatriculaResult({
             analysis: data.analysis,
