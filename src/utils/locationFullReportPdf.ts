@@ -273,6 +273,31 @@ export function computePropertyViabilityForReport(
     .trim()
     .slice(0, 480);
 
+  const rawFloor = dossier?.floorInfo || null;
+  const ptTypeLower = String(rawProperty?.property_type || adapted.category || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const isNonBuildingType = /(casa|sobrado|terreno|lote|gleba|chacara|sitio|fazenda|galpao|predio)/i.test(
+    ptTypeLower
+  );
+  const isFloorApplicable =
+    rawFloor && typeof rawFloor.isApplicable === 'boolean'
+      ? rawFloor.isApplicable
+      : !isNonBuildingType || gfInfo.floorNumber !== null;
+
+  const resolvedFloorLabel = !isFloorApplicable
+    ? 'Não aplicável'
+    : gfInfo.floorLabel || rawFloor?.floorLabel || 'Não especificado';
+
+  const resolvedFloorConfidence = !isFloorApplicable
+    ? 'NAO_APLICAVEL'
+    : gfInfo.isFromMatriculaAi
+    ? 'MATRICULA_IA'
+    : gfInfo.floorNumber !== null && !gfInfo.isFloorEstimated
+    ? 'CONFIRMADO'
+    : rawFloor?.confidence || (gfInfo.isFloorEstimated ? 'ESTIMADO_UNIDADE' : 'A_CONFIRMAR');
+
   return {
     propertyInfo: {
       title: String(rawProperty?.title || adapted.title || `${adapted.category} — ${city}/${state}`),
@@ -293,7 +318,11 @@ export function computePropertyViabilityForReport(
       bedrooms: Number(rawProperty?.bedrooms ?? adapted.bedrooms ?? 0),
       garageLabel: Array.from(new Set(garageParts.filter(Boolean))).join(' · '),
       garageDetails: gfInfo.garageDetails || null,
-      floorLabel: gfInfo.floorLabel || 'Não especificado',
+      isFloorApplicable,
+      floorLabel: resolvedFloorLabel,
+      floorConfidence: resolvedFloorConfidence,
+      floorHasElevator: rawFloor?.hasElevator || 'NAO_CONFIRMADO',
+      floorSummary: rawFloor?.summary || null,
       registrationNumber: rawProperty?.registration_number || null,
       registryOffice: rawProperty?.registry_office || null,
       matriculaUrl,
@@ -707,7 +736,11 @@ export function buildLocationFullReportHtml(
             <span class="kpi-val">${propertyInfo.areaM2 ? `${propertyInfo.areaM2} m²` : 'N/I'} · ${
     propertyInfo.bedrooms > 0 ? `${propertyInfo.bedrooms} qts` : 'S/Q'
   }</span>
-            <span class="kpi-sub">Andar: ${escapeHtml(propertyInfo.floorLabel)}</span>
+            <span class="kpi-sub">${
+              propertyInfo.isFloorApplicable
+                ? `Andar: ${escapeHtml(propertyInfo.floorLabel)}`
+                : `Tipo: ${escapeHtml(propertyInfo.category)}`
+            }</span>
           </div>
         </div>
       </div>
@@ -719,6 +752,31 @@ export function buildLocationFullReportHtml(
         ${
           propertyInfo.garageDetails
             ? `<div style="color:#475569;margin-top:2px;">${escapeHtml(propertyInfo.garageDetails)}</div>`
+            : ''
+        }
+        ${
+          propertyInfo.isFloorApplicable
+            ? `<div style="margin-top:5px;padding-top:5px;border-top:1px solid #e2e8f0;">
+                <strong>Andar / Pavimento:</strong> ${escapeHtml(propertyInfo.floorLabel)}
+                ${
+                  propertyInfo.floorHasElevator && propertyInfo.floorHasElevator !== 'NAO_APLICAVEL'
+                    ? ` · <strong>Elevador:</strong> ${
+                        propertyInfo.floorHasElevator === 'SIM'
+                          ? 'Sim'
+                          : propertyInfo.floorHasElevator === 'NAO'
+                          ? 'Não'
+                          : 'A confirmar'
+                      }`
+                    : ''
+                }
+                ${
+                  propertyInfo.floorSummary
+                    ? `<div style="color:#475569;margin-top:2px;">${escapeHtml(
+                        propertyInfo.floorSummary
+                      )}</div>`
+                    : ''
+                }
+              </div>`
             : ''
         }
       </div>

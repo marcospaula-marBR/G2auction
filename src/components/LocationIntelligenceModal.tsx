@@ -22,6 +22,7 @@ import {
   Landmark,
   Printer,
   Scale,
+  Building2,
 } from 'lucide-react';
 import { useTenant } from '../config/tenant';
 import { openLocationFullReportPdf } from '../utils/locationFullReportPdf';
@@ -76,6 +77,21 @@ export interface LocationAiDossier {
     bankVsMarketDeltaPct?: number | null;
     bankEvaluationVerdict?: 'SUBAVALIADO' | 'COMPATIVEL' | 'SOBREAVALIADO' | 'SEM_DADOS' | string;
     bankEvaluationNote?: string;
+  } | null;
+  floorInfo?: {
+    isApplicable: boolean;
+    floorNumber?: number | null;
+    floorLabel?: string | null;
+    confidence?:
+      | 'MATRICULA_IA'
+      | 'CONFIRMADO'
+      | 'ESTIMADO_UNIDADE'
+      | 'PESQUISA_WEB_IA'
+      | 'A_CONFIRMAR'
+      | 'NAO_APLICAVEL'
+      | string;
+    hasElevator?: 'SIM' | 'NAO' | 'NAO_CONFIRMADO' | 'NAO_APLICAVEL' | string;
+    summary?: string | null;
   } | null;
   officialLinks?: {
     ibgePanoramaUrl?: string | null;
@@ -165,6 +181,23 @@ function getRiskBadgeStyle(level?: string): string {
 function formatBrlWhole(val?: number | null): string {
   if (!val || !Number.isFinite(val) || val <= 0) return 'N/I';
   return `R$ ${Math.round(val).toLocaleString('pt-BR')}`;
+}
+
+function formatFloorConfidence(conf?: string): string {
+  switch (String(conf || '').toUpperCase()) {
+    case 'MATRICULA_IA':
+      return 'Confirmado via Matrícula IA';
+    case 'CONFIRMADO':
+      return 'Confirmado na descrição oficial';
+    case 'ESTIMADO_UNIDADE':
+      return 'Estimado pelo nº da unidade';
+    case 'PESQUISA_WEB_IA':
+      return 'Identificado na Pesquisa Web IA';
+    case 'A_CONFIRMAR':
+      return 'A confirmar na matrícula';
+    default:
+      return conf || 'A confirmar';
+  }
 }
 
 function formatRiskLabel(level?: string): string {
@@ -576,6 +609,61 @@ export const LocationIntelligencePanel: React.FC<{
                   </a>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Andar / Pavimento & Elevador (quando aplicável ao tipo de imóvel) */}
+          {dossier.floorInfo?.isApplicable && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-black text-slate-900 text-xs uppercase flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-indigo-600" />
+                  <span>Andar / Pavimento &amp; Elevador</span>
+                </span>
+                <span
+                  className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                    dossier.floorInfo.confidence === 'MATRICULA_IA' ||
+                    dossier.floorInfo.confidence === 'CONFIRMADO'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {formatFloorConfidence(dossier.floorInfo.confidence)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="bg-indigo-50/60 border border-indigo-200 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-indigo-800 block">
+                    Pavimento Identificado
+                  </span>
+                  <span className="font-black text-indigo-950 text-sm">
+                    {dossier.floorInfo.floorLabel || 'Não especificado'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                  <span className="text-[9px] font-bold uppercase text-slate-500 block">
+                    Elevador no Edifício
+                  </span>
+                  <span className="font-black text-slate-900 text-sm">
+                    {dossier.floorInfo.hasElevator === 'SIM'
+                      ? 'Sim (confirmado)'
+                      : dossier.floorInfo.hasElevator === 'NAO'
+                      ? 'Sem elevador'
+                      : 'A confirmar no edital/local'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 sm:col-span-1">
+                  <span className="text-[9px] font-bold uppercase text-slate-500 block">
+                    Impacto na Liquidez
+                  </span>
+                  <span className="text-[11px] font-medium text-slate-700 leading-snug block">
+                    {dossier.floorInfo.summary || 'Avaliar posição solar, ruído de rua e necessidade de escadas.'}
+                  </span>
+                </div>
+              </div>
             </div>
           )}
 

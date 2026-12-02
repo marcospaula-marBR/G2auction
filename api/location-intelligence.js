@@ -168,6 +168,104 @@ export function normalizePropertyInput(rawProp) {
   const bankAppraisalPerM2 =
     areaM2 && areaM2 > 0 && bankAppraisal ? Math.round(bankAppraisal / areaM2) : null;
 
+  const ptLow = stripAccents(propertyType);
+  const isNonBuilding = /(terreno|lote|gleba|fazenda|sitio|chacara|galpao|casa|sobrado|predio)/i.test(
+    ptLow
+  );
+  const isVerticalUnit =
+    !isNonBuilding &&
+    /(apart|apto|flat|kitnet|studio|sala|conjunto|loft|cobertura|duplex)/i.test(
+      `${ptLow} ${stripAccents(title)}`
+    );
+  const isFloorApplicable = !isNonBuilding && (isVerticalUnit || !ptLow || ptLow === 'imovel');
+
+  let floorNumber = null;
+  let floorLabel = rawProp?.floor_label || rawProp?.floorLabel || null;
+  let floorConfidence = rawProp?.matricula_analyzed_at ? 'MATRICULA_IA' : null;
+
+  const rawFloorVal = rawProp?.floor;
+  if (rawFloorVal !== null && rawFloorVal !== undefined && rawFloorVal !== '') {
+    const n = Number(rawFloorVal);
+    if (Number.isFinite(n) && n >= 0 && n <= 99) {
+      floorNumber = Math.round(n);
+      if (!floorLabel) {
+        floorLabel = floorNumber === 0 ? 'Térreo' : floorNumber >= 99 ? 'Cobertura' : `${floorNumber}º andar`;
+      }
+      if (!floorConfidence) floorConfidence = 'CONFIRMADO';
+    }
+  }
+
+  const combinedFloorText = stripAccents(`${title} | ${address} | ${description}`);
+  if (floorNumber === null && !isNonBuilding) {
+    if (/\b(cobertura|penthouse)\b/i.test(combinedFloorText) && /(apart|cobertura|apto)/i.test(combinedFloorText)) {
+      floorNumber = 99;
+      floorLabel = 'Cobertura';
+      floorConfidence = 'CONFIRMADO';
+    } else if (/\b(?:piso|pavimento|andar)?\s*terreo\b/i.test(combinedFloorText)) {
+      floorNumber = 0;
+      floorLabel = 'Térreo';
+      floorConfidence = 'CONFIRMADO';
+    } else {
+      const mFloor = combinedFloorText.match(/\b(\d{1,2})\s*[º°oª]?\s*(?:andar|pavimento|pav\.?)\b/i);
+      if (mFloor) {
+        const n = Number(mFloor[1]);
+        if (n >= 1 && n <= 60) {
+          floorNumber = n;
+          floorLabel = `${n}º andar`;
+          floorConfidence = 'CONFIRMADO';
+        }
+      } else {
+        const ordMap = {
+          primeiro: 1,
+          segundo: 2,
+          terceiro: 3,
+          quarto: 4,
+          quinto: 5,
+          sexto: 6,
+          setimo: 7,
+          oitavo: 8,
+          nono: 9,
+          decimo: 10,
+        };
+        for (const [w, v] of Object.entries(ordMap)) {
+          if (new RegExp(`\\b${w}\\s+(?:andar|pavimento)\\b`, 'i').test(combinedFloorText)) {
+            floorNumber = v;
+            floorLabel = `${v}º andar`;
+            floorConfidence = 'CONFIRMADO';
+            break;
+          }
+        }
+      }
+
+      if (floorNumber === null && isFloorApplicable) {
+        const mUnit = combinedFloorText.match(
+          /\b(?:apto\.?|apartamento|apt\.?|unid\.?|unidade)\s*(?:n[°ºo.]?\s*)?(\d{2,4})\b/i
+        );
+        if (mUnit) {
+          const digits = mUnit[1];
+          const num = Number(digits);
+          if (digits.length >= 3) {
+            const f = Math.floor(num / 100);
+            const u = num % 100;
+            if (f >= 1 && f <= 50 && u >= 0 && u <= 30) {
+              floorNumber = f;
+              floorLabel = `${f}º andar (unid. ${digits})`;
+              floorConfidence = 'ESTIMADO_UNIDADE';
+            }
+          } else if (digits.length === 2) {
+            const f = Math.floor(num / 10);
+            const u = num % 10;
+            if (f >= 1 && f <= 9 && u >= 1 && u <= 8) {
+              floorNumber = f;
+              floorLabel = `${f}º andar (unid. ${digits})`;
+              floorConfidence = 'ESTIMADO_UNIDADE';
+            }
+          }
+        }
+      }
+    }
+  }
+
   return {
     id,
     source,
@@ -186,6 +284,10 @@ export function normalizePropertyInput(rawProp) {
     bankAppraisal,
     offerPerM2,
     bankAppraisalPerM2,
+    isFloorApplicable,
+    floorNumber,
+    floorLabel,
+    floorConfidence,
   };
 }
 
@@ -507,6 +609,73 @@ export function computeMarketValuationSummary({ info, internalStats, aiMarketVal
   };
 }
 
+export function computeFloorSummary({ info, aiFloorInfo }) {
+  const hasExplicitConfirmedFloor =
+    info.floorConfidence === 'MATRICULA_IA' || info.floorConfidence === 'CONFIRMADO';
+
+  if (!info.isFloorApplicable && !hasExplicitConfirmedFloor) {
+    return {
+      isApplicable: false,
+      floorNumber: null,
+      floorLabel: null,
+      confidence: 'NAO_APLICAVEL',
+      hasElevator: 'NAO_APLICAVEL',
+      summary: null,
+    };
+  }
+
+  const aiFloorNum =
+    aiFloorInfo?.floorNumber !== null &&
+    aiFloorInfo?.floorNumber !== undefined &&
+    aiFloorInfo?.floorNumber !== ''
+      ? Number(aiFloorInfo.floorNumber)
+      : null;
+  const validAiNum =
+    aiFloorNum !== null && Number.isFinite(aiFloorNum) && aiFloorNum >= 0 && aiFloorNum <= 99
+      ? Math.round(aiFloorNum)
+      : null;
+  const aiLabel = String(aiFloorInfo?.floorLabel || '').trim() || null;
+
+  let floorNumber = info.floorNumber ?? null;
+  let floorLabel = info.floorLabel || null;
+  let confidence = info.floorConfidence || 'A_CONFIRMAR';
+
+  if (!hasExplicitConfirmedFloor && (validAiNum !== null || aiLabel)) {
+    if (floorNumber === null && validAiNum !== null) {
+      floorNumber = validAiNum;
+      floorLabel =
+        aiLabel ||
+        (floorNumber === 0 ? 'Térreo' : floorNumber >= 99 ? 'Cobertura' : `${floorNumber}º andar`);
+      confidence = 'PESQUISA_WEB_IA';
+    } else if (!floorLabel && aiLabel) {
+      floorLabel = aiLabel;
+      confidence = 'PESQUISA_WEB_IA';
+    }
+  }
+
+  const rawElev = String(aiFloorInfo?.hasElevator || '')
+    .trim()
+    .toUpperCase();
+  const hasElevator = ['SIM', 'NAO', 'NAO_CONFIRMADO'].includes(rawElev)
+    ? rawElev
+    : 'NAO_CONFIRMADO';
+
+  const summary =
+    String(aiFloorInfo?.summary || '').trim() ||
+    (floorLabel
+      ? `Pavimento identificado: ${floorLabel}. Validar na matrícula do CRI o andar exato e presença de elevador no condomínio.`
+      : 'Andar não especificado na listagem; recomenda-se conferir na matrícula do CRI antes do lance.');
+
+  return {
+    isApplicable: true,
+    floorNumber,
+    floorLabel,
+    confidence,
+    hasElevator,
+    summary,
+  };
+}
+
 export function buildOfficialLinks(info, ibge) {
   const mapsQuery = [info.address, info.neighborhood, info.city, info.uf]
     .filter(Boolean)
@@ -561,6 +730,7 @@ export function buildDeterministicLocationFallback({
     ibge,
     internalStats,
     marketValuation: computeMarketValuationSummary({ info, internalStats, aiMarketValuation: null }),
+    floorInfo: computeFloorSummary({ info, aiFloorInfo: null }),
     officialLinks,
     webSources: [],
     webQueries: [],
@@ -623,6 +793,11 @@ IMÓVEL E LOCALIZAÇÃO ALVO:
 - Endereço / Rua: ${info.address || 'Não informado'}
 - Condomínio / Edifício: ${info.condominium || 'Não informado'}
 - Tipo de Imóvel: ${info.propertyType}
+- Andar pré-identificado: ${
+    info.isFloorApplicable
+      ? info.floorLabel || 'Não especificado na descrição (verificar condomínio/unidade)'
+      : 'Não aplicável (imóvel térreo/casa/terreno)'
+  }
 - Área / Valores Oficiais da Oferta: ${info.areaM2 ? `${info.areaM2} m²` : 'Área N/I'} | Lance/Oferta: ${
     info.offerPrice
       ? `R$ ${info.offerPrice.toLocaleString('pt-BR')}${info.offerPerM2 ? ` (R$ ${info.offerPerM2.toLocaleString('pt-BR')}/m²)` : ''}`
@@ -655,12 +830,20 @@ PESQUISE NA WEB E AVALIE:
 5. ÍNDICE DE SEGURANÇA PÚBLICA: Panorama baseado em dados da SSP estadual, anuários ou ocorrências públicas da cidade/bairro e nota de 0 a 10 (ou null se não houver dado local seguro).
 6. INFRAESTRUTURA URBANA: Comércio (mercados, farmácias, shoppings), transporte público, escolas, hospitais/UPAs e lazer/ruído.
 7. AVALIAÇÃO REGIONAL DO M² (MERCADO REAL): Pesquise no ZAP Imóveis, VivaReal, QuintoAndar, FipeZAP e imobiliárias locais o preço realista por m² de venda (mínimo, médio e máximo) e aluguel/m² para ${info.propertyType} neste bairro/cidade, comparando com a avaliação do banco/leiloeiro para indicar se o banco está SUBAVALIADO, COMPATIVEL ou SOBREAVALIADO (risco de falso deságio).
+8. ANDAR / PAVIMENTO & ELEVADOR (QUANDO APLICÁVEL): Caso seja apartamento, flat, sala ou unidade em edifício (${info.isFloorApplicable ? 'APLICÁVEL' : 'NÃO APLICÁVEL'}), confirme o andar/pavimento (se identificável), se o condomínio possui elevador ("SIM" | "NAO" | "NAO_CONFIRMADO") e o impacto do pavimento na liquidez (ex: térreo/sem elevador vs andar alto). Para casas/terrenos, retorne isApplicable: false.
 
 RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE esta estrutura:
 {
   "overallLocationScore": 76,
   "overallVerdict": "EXCELENTE | BOM | ATENCAO | ALTO_RISCO",
   "executiveSummary": "Síntese objetiva em 2-3 frases integrando liquidez, riscos reais encontrados e infraestrutura",
+  "floorInfo": {
+    "isApplicable": true,
+    "floorNumber": 4,
+    "floorLabel": "4º andar",
+    "hasElevator": "SIM | NAO | NAO_CONFIRMADO | NAO_APLICAVEL",
+    "summary": "Informação objetiva sobre pavimento, elevador do edifício e impacto na revenda/locação"
+  },
   "marketValuation": {
     "pricePerM2Min": 4800,
     "pricePerM2Avg": 5800,
@@ -866,7 +1049,8 @@ export default async function handler(req, res) {
             cached.aiMode === 'GEMINI_LIVE' &&
             cached.liquidity &&
             cached.floodRisk &&
-            cached.marketValuation
+            cached.marketValuation &&
+            cached.floorInfo !== undefined
           ) {
             const sanitizedCached = {
               ...cached,
@@ -954,6 +1138,10 @@ export default async function handler(req, res) {
             info,
             internalStats,
             aiMarketValuation: aiRes.parsed.marketValuation || null,
+          }),
+          floorInfo: computeFloorSummary({
+            info,
+            aiFloorInfo: aiRes.parsed.floorInfo || null,
           }),
           officialLinks,
           webSources: aiRes.webSources,
