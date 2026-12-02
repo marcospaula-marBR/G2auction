@@ -584,7 +584,10 @@ export function enrichCaixaRow(row, fallbackUf, nowIso, meta = {}) {
  */
 export async function authenticateRequest(req, supabaseUrl, serviceRoleKey) {
   const headers = req?.headers || {};
-  const adminSecretEnv = getEnvCaseInsensitive('ADMIN_SECRET_KEY').trim();
+  const adminSecretEnv = (
+    getEnvCaseInsensitive('ADMIN_SECRET_KEY') ||
+    getEnvCaseInsensitive('ADMIN_SECRET')
+  ).trim();
   const providedSecret = String(headers['x-admin-secret'] || headers['X-Admin-Secret'] || '').trim();
 
   if (adminSecretEnv && providedSecret && safeEqualStrings(providedSecret, adminSecretEnv)) {

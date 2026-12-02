@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "G2Auction — Sincronizador CAIXA (Admin)",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Extensão administrativa para sincronizar listas CSV oficiais da CAIXA usando a sessão legítima do navegador do operador.",
   "permissions": [
     "activeTab",

@@ -7,7 +7,7 @@
   <style>
     * { box-sizing: border-box; }
     body {
-      width: 390px;
+      width: 400px;
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #f8fafc;
@@ -17,7 +17,7 @@
     .header {
       background: #0f172a;
       color: #fff;
-      padding: 14px 16px;
+      padding: 13px 16px;
     }
     .header h1 {
       margin: 0;
@@ -30,10 +30,10 @@
       color: #cbd5e1;
     }
     .body {
-      padding: 14px 16px;
+      padding: 13px 16px;
       display: flex;
       flex-direction: column;
-      gap: 11px;
+      gap: 10px;
     }
     .field label {
       display: block;
@@ -73,14 +73,28 @@
     .btn-primary:hover:not(:disabled) { background: #047857; }
     .btn-secondary { background: #e2e8f0; color: #0f172a; font-size: 11px; padding: 6px 10px; }
     .btn-caixa { background: #1e293b; color: #fff; width: 100%; }
+    .btn-upload {
+      background: #0284c7;
+      color: #fff;
+      width: 100%;
+      margin-top: 6px;
+    }
+    .btn-upload:hover:not(:disabled) { background: #0369a1; }
     .alert {
       border-radius: 9px;
       padding: 9px 11px;
-      font-size: 11.5px;
+      font-size: 11px;
       line-height: 1.4;
     }
     .alert-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
-    .alert-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .local-box {
+      background: #eff6ff;
+      border: 1px dashed #60a5fa;
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 11px;
+      color: #1e3a8a;
+    }
     .progress-wrap {
       display: none;
       flex-direction: column;
@@ -117,33 +131,41 @@
 <body>
   <div class="header">
     <h1>Sincronizador CAIXA (Operador)</h1>
-    <p>Lê a aba oficial aberta da CAIXA e envia direto para a plataforma.</p>
+    <p>Lê a aba oficial aberta da CAIXA ou envia CSVs baixados direto para a plataforma.</p>
   </div>
 
   <div class="body">
     <div id="tabNotice" class="alert alert-warn hidden">
       <strong>Aba da CAIXA não detectada.</strong><br />
-      Abra a página oficial de download da CAIXA e recarregue-a normalmente antes de sincronizar.
-      <div style="margin-top: 8px;">
+      Abra a página oficial da CAIXA ou envie abaixo um arquivo CSV já baixado no seu computador.
+      <div style="margin-top: 7px;">
         <button id="openCaixaBtn" class="btn btn-caixa" type="button">Abrir Página Oficial da CAIXA</button>
+      </div>
+    </div>
+
+    <div id="verifyNotice" class="alert alert-warn hidden">
+      <strong>A CAIXA exigiu verificação na rota de download (/listaweb/).</strong><br />
+      Clique no botão abaixo para abrir a rota no navegador e concluir a verificação humana (o CSV será baixado). Depois, selecione o arquivo no botão azul abaixo:
+      <div style="margin-top: 7px;">
+        <button id="openVerifyBtn" class="btn btn-caixa" type="button">Abrir rota da CAIXA para validar/baixar</button>
       </div>
     </div>
 
     <div class="field">
       <label for="appUrl">URL da Plataforma</label>
-      <input id="appUrl" type="url" placeholder="https://sua-plataforma.vercel.app" />
+      <input id="appUrl" type="url" placeholder="https://g2auction.vercel.app" />
     </div>
 
     <div class="field">
-      <label for="adminSecret">Chave Admin (ADMIN_SECRET_KEY)</label>
+      <label for="adminSecret">Chave Admin (ADMIN_SECRET_KEY / ADMIN_SECRET)</label>
       <div class="input-row">
-        <input id="adminSecret" type="password" placeholder="Cole sua ADMIN_SECRET_KEY" />
+        <input id="adminSecret" type="password" placeholder="Cole sua chave configurada na Vercel" />
         <button id="toggleSecretBtn" class="btn btn-secondary" type="button">Ver</button>
       </div>
     </div>
 
     <div class="field">
-      <label for="scopeSelect">Escopo de Sincronização</label>
+      <label for="scopeSelect">Escopo de Sincronização (via aba CAIXA)</label>
       <select id="scopeSelect">
         <option value="single">UF única selecionada</option>
         <option value="main">Principais (SP, RJ, MG, PR, RS, SC)</option>
@@ -158,6 +180,13 @@
 
     <button id="syncBtn" class="btn btn-primary" type="button">Sincronizar com a Plataforma</button>
 
+    <div class="local-box">
+      <strong>Ou envie CSV(s) já baixados direto por aqui</strong><br />
+      Aceita 1 ou vários estados (ex.: <code>Lista_imoveis_SP.csv</code> ou <code>Lista_imoveis_geral.csv</code>).
+      <input id="localCsvInput" type="file" accept=".csv,text/csv" multiple class="hidden" />
+      <button id="selectLocalCsvBtn" class="btn btn-upload" type="button">Enviar CSV(s) já baixados</button>
+    </div>
+
     <div id="progressWrap" class="progress-wrap">
       <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;">
         <span id="progressLabel">Preparando...</span>
@@ -168,7 +197,7 @@
       </div>
     </div>
 
-    <div id="logBox" class="log">Pronto. Configure URL + Chave Admin e abra a página da CAIXA.</div>
+    <div id="logBox" class="log">Pronto. Configure URL + Chave Admin e sincronize pela aba da CAIXA ou selecione o CSV baixado.</div>
   </div>
 
   <script src="popup.js"></script>
