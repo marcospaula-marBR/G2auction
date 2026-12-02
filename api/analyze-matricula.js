@@ -11,6 +11,7 @@ import {
   resolveGeminiApiKey,
   discoverGeminiModels,
   isTerminalAuthError,
+  formatQuotaSummary,
   extractGeminiResponseText,
   extractJsonFromGeminiText,
   formatGeminiError,
@@ -124,6 +125,7 @@ async function callGeminiAnalyzeMatricula({ apiKey, envContext, pdfBase64, fileN
   }
   const modelsToTry = discovery.models;
   let lastErrorDetail = null;
+  const attempts = [];
 
   const prompt = `Você é um auditor sênior de cartório e engenharia imobiliária no Brasil.
 Leia TODAS as páginas, descrições de unidade, frações ideais, boxes/vagas acessórias ou vinculadas e averbações desta Matrícula de Registro de Imóveis (arquivo: ${fileName || 'matricula.pdf'}).
@@ -190,6 +192,7 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '');
         lastErrorDetail = formatGeminiError(resp.status, errText, model, envContext);
+        attempts.push({ model, status: resp.status, detail: lastErrorDetail, raw: errText });
         if (isTerminalAuthError(resp.status, errText)) {
           return { ok: false, errorDetail: lastErrorDetail };
         }
@@ -204,17 +207,20 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
         return { ok: true, parsed, modelUsed: model };
       }
       lastErrorDetail = formatGeminiError('PARSE_ERROR', rawText, model);
+      attempts.push({ model, status: 'PARSE_ERROR', detail: lastErrorDetail, raw: '' });
     } catch (err) {
       const isAbort = err?.name === 'AbortError' || /abort|timeout/i.test(String(err?.message || ''));
+      const statusKey = isAbort ? 'TIMEOUT' : 'NETWORK';
       lastErrorDetail = isAbort
         ? formatGeminiError('TIMEOUT', '', model)
         : formatGeminiError('NETWORK', err?.message || 'Erro de conexão', model);
+      attempts.push({ model, status: statusKey, detail: lastErrorDetail, raw: '' });
     }
   }
 
   return {
     ok: false,
-    errorDetail: lastErrorDetail || 'O Gemini não conseguiu estruturar os dados deste PDF de matrícula.',
+    errorDetail: formatQuotaSummary(attempts, lastErrorDetail),
   };
 }
 

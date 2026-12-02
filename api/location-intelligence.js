@@ -13,6 +13,8 @@ import {
   resolveGeminiApiKey,
   discoverGeminiModels,
   isTerminalAuthError,
+  shouldSkipNonSearchRetryOn429,
+  formatQuotaSummary,
   extractGeminiResponseText,
   extractJsonFromGeminiText,
   formatGeminiError,
@@ -378,6 +380,7 @@ async function callGeminiLocationIntelligence({ apiKey, envContext, info, ibge, 
   }
   const modelsToTry = discovery.models;
   let lastErrorDetail = null;
+  const attempts = [];
 
   const prompt = `Você é um analista sênior de inteligência urbana e mercado imobiliário no Brasil (G2 Auction AI).
 Faça uma PESQUISA WEB AO VIVO (Google Search) completa, factual e imparcial sobre a localização do imóvel abaixo antes da compra em leilão.
@@ -486,8 +489,12 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
         if (!resp.ok) {
           const errText = await resp.text().catch(() => '');
           lastErrorDetail = formatGeminiError(resp.status, errText, model, envContext);
+          attempts.push({ model, status: resp.status, detail: lastErrorDetail, raw: errText });
           if (isTerminalAuthError(resp.status, errText)) {
             return { ok: false, errorDetail: lastErrorDetail };
+          }
+          if (resp.status === 429 && useSearch && shouldSkipNonSearchRetryOn429(errText)) {
+            break;
           }
           continue;
         }
@@ -499,6 +506,7 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
 
         if (!parsed || typeof parsed !== 'object' || !parsed.liquidity) {
           lastErrorDetail = formatGeminiError('PARSE_ERROR', rawText, model);
+          attempts.push({ model, status: 'PARSE_ERROR', detail: lastErrorDetail, raw: '' });
           continue;
         }
 
@@ -525,16 +533,18 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
         };
       } catch (err) {
         const isAbort = err?.name === 'AbortError' || /abort|timeout/i.test(String(err?.message || ''));
+        const statusKey = isAbort ? 'TIMEOUT' : 'NETWORK';
         lastErrorDetail = isAbort
           ? formatGeminiError('TIMEOUT', '', model)
           : formatGeminiError('NETWORK', err?.message || 'Erro de conexão', model);
+        attempts.push({ model, status: statusKey, detail: lastErrorDetail, raw: '' });
       }
     }
   }
 
   return {
     ok: false,
-    errorDetail: lastErrorDetail || 'Não foi possível obter resposta estruturada do Gemini.',
+    errorDetail: formatQuotaSummary(attempts, lastErrorDetail),
   };
 }
 

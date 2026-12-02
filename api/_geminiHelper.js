@@ -24,6 +24,9 @@ export const DEFAULT_MODELS_V3_PLUS = [
   'gemini-3-pro-preview',
 ];
 
+const STANDARD_GEMINI_TEXT_MODEL_RE =
+  /^gemini-(\d+)(?:\.(\d+))?-(?:flash-lite|flash|pro)(?:-(?:preview|latest|\d{3}))?$/i;
+
 const EXCLUDED_MODEL_VARIANTS_RE =
   /tts|image|audio|live|embedding|robotics|computer-use|deep-research|veo|imagen|aqa/i;
 
@@ -102,11 +105,12 @@ function parseVersionSortTuple(modelId) {
   const major = m ? Number(m[1]) : 0;
   const minor = m && m[2] ? Number(m[2]) : 0;
   const isStable = !/preview|exp/i.test(clean) ? 1 : 0;
+  const isFlashFamily = /flash/i.test(clean) ? 1 : 0;
   let tierScore = 1;
   if (/flash-lite/i.test(clean)) tierScore = 2;
   else if (/flash/i.test(clean)) tierScore = 3;
   else if (/pro/i.test(clean)) tierScore = 1;
-  return { major, minor, isStable, tierScore };
+  return { isFlashFamily, major, minor, isStable, tierScore };
 }
 
 export function getGeminiModelsToTry(env = process.env) {
@@ -131,6 +135,7 @@ export function rankAndFilterV3Models(apiModelsList) {
       .trim();
     if (!id || seen.has(id)) continue;
     if (!isGemini3OrHigher(id)) continue;
+    if (!STANDARD_GEMINI_TEXT_MODEL_RE.test(id)) continue;
     if (EXCLUDED_MODEL_VARIANTS_RE.test(id)) continue;
 
     const methods = item?.supportedGenerationMethods;
@@ -143,6 +148,7 @@ export function rankAndFilterV3Models(apiModelsList) {
   return filtered.sort((a, b) => {
     const ta = parseVersionSortTuple(a);
     const tb = parseVersionSortTuple(b);
+    if (tb.isFlashFamily !== ta.isFlashFamily) return tb.isFlashFamily - ta.isFlashFamily;
     if (tb.major !== ta.major) return tb.major - ta.major;
     if (tb.minor !== ta.minor) return tb.minor - ta.minor;
     if (tb.isStable !== ta.isStable) return tb.isStable - ta.isStable;
@@ -160,7 +166,7 @@ export function isTerminalAuthError(status, rawErrorText = '') {
 }
 
 export async function discoverGeminiModels(apiKey, env = process.env, envContext = {}) {
-  const staticFallback = getGeminiModelsToTry(env).slice(0, 4);
+  const staticFallback = getGeminiModelsToTry(env).slice(0, 6);
   if (!apiKey) {
     return { ok: true, authError: false, errorDetail: null, models: staticFallback };
   }
@@ -208,7 +214,7 @@ export async function discoverGeminiModels(apiKey, env = process.env, envContext
       ])
     )
       .filter((m) => isGemini3OrHigher(m))
-      .slice(0, 4);
+      .slice(0, 6);
 
     if (combined.length > 0) {
       MODEL_DISCOVERY_CACHE.set(cacheKey, {
@@ -307,7 +313,15 @@ export function formatGeminiError(status, rawErrorText = '', model = '', envCont
     return `${prefix}Modelo Gemini não encontrado ou indisponível (HTTP 404).`;
   }
   if (status === 429) {
-    return `${prefix}Limite de requisições/cota da API Gemini excedido temporariamente (HTTP 429).`;
+    const limitZero = /limit:\s*0/i.test(String(rawErrorText || ''));
+    const detailText = limitZero
+      ? 'cota com limit: 0 neste projeto'
+      : apiMessage
+      ? apiMessage
+      : '';
+    return `${prefix}Limite de requisições/cota da API Gemini excedido (HTTP 429${
+      detailText ? `: ${detailText}` : ''
+    }).`;
   }
   if (status >= 500) {
     return `${prefix}Instabilidade temporária nos servidores do Google Gemini (HTTP ${status}).`;
@@ -319,4 +333,36 @@ export function formatGeminiError(status, rawErrorText = '', model = '', envCont
     return `${prefix}Resposta da IA recebida fora do formato estruturado esperado.`;
   }
   return `${prefix}Falha na consulta Gemini (${status}${apiMessage ? `: ${apiMessage}` : ''}).`;
+}
+
+export function shouldSkipNonSearchRetryOn429(rawErrorText = '') {
+  return !/(?:grounding|google_search|search)/i.test(String(rawErrorText || ''));
+}
+
+export function formatQuotaSummary(attempts = [], lastErrorDetail = '') {
+  if (!Array.isArray(attempts) || attempts.length === 0) {
+    return lastErrorDetail || 'Não foi possível obter resposta estruturada do Gemini.';
+  }
+
+  const seenModels = new Map();
+  for (const att of attempts) {
+    if (!att?.model) continue;
+    seenModels.set(att.model, att.status || 'ERRO');
+  }
+  const summaryList = Array.from(seenModels.entries())
+    .map(([m, st]) => `${m} (${st})`)
+    .join(', ');
+
+  const all429 = attempts.every((a) => a.status === 429);
+  const hasLimitZero = attempts.some((a) =>
+    /limit:\s*0/i.test(String(a?.raw || a?.detail || ''))
+  );
+
+  if (all429 || hasLimitZero) {
+    return `Cota da API Gemini esgotada ou sem limite liberado neste projeto Google AI Studio${
+      hasLimitZero ? ' (limit: 0 detectado)' : ''
+    }. Tentados: ${summaryList}. Verifique o plano/faturamento e cotas em aistudio.google.com.`;
+  }
+
+  return `${lastErrorDetail || 'Falha nos modelos Gemini 3+.'} Tentados: ${summaryList}.`;
 }
