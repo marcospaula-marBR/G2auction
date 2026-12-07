@@ -235,7 +235,8 @@ export function buildPropertyWhatsAppMessage(
   const auctionVals = getAuctionValues(prop || {});
   const minVal =
     Number(
-      prop?.secondAuctionPrice ||
+      auctionVals.activeMinimumPrice ||
+        prop?.secondAuctionPrice ||
         prop?.current_minimum_value ||
         prop?.sale_value ||
         auctionVals.lowestPrice ||
@@ -260,15 +261,27 @@ export function buildPropertyWhatsAppMessage(
   const finLabel =
     finFlag === true ? 'Aceita financiamento' : finFlag === false ? 'À vista' : 'Consultar edital';
 
+  const priceLine =
+    minVal > 0
+      ? `💰 Valor mínimo (${auctionVals.activePhaseLabel}): *${formatCurrencyBRL(minVal)}*${
+          discountPct > 0 && discountPct < 100 && auctionVals.activePhase !== 'FIRST'
+            ? ` (-${discountPct}% de desconto)`
+            : ''
+        }`
+      : '💰 Valor: Sob consulta';
+  const secondPhaseNote =
+    auctionVals.activePhase === 'FIRST' &&
+    auctionVals.secondAuctionValue &&
+    auctionVals.secondAuctionValue !== minVal
+      ? `📌 2ª Fase (se não arrematado): ${formatCurrencyBRL(auctionVals.secondAuctionValue)}`
+      : null;
+
   const lines = [
     `*${tenant.brandName} — Oportunidade de Leilão*`,
     `🏠 *${pType}* em *${city}/${state}*${neighborhood ? ` (${neighborhood})` : ''}`,
     street && !/^bairro\s+/i.test(street) ? `📍 ${street}` : null,
-    minVal > 0
-      ? `💰 Valor mínimo: *${formatCurrencyBRL(minVal)}*${
-          discountPct > 0 && discountPct < 100 ? ` (-${discountPct}% de desconto)` : ''
-        }`
-      : '💰 Valor: Sob consulta',
+    priceLine,
+    secondPhaseNote,
     appraisalVal > 0 ? `📊 Avaliação: ${formatCurrencyBRL(appraisalVal)}` : null,
     areaVal > 0 ? `📐 Área: ${areaVal} m² · 💳 ${finLabel}` : `💳 ${finLabel}`,
     `🔗 Acesse a ficha completa aqui: ${shareUrl}`,

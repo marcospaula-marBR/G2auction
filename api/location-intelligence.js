@@ -24,6 +24,7 @@ import {
 import { checkAndConsumeTenantAiCredit } from './_tenantQuota.js';
 import { handleGeocodeProperties } from './_geocodeHelper.js';
 import { handleImageProxy } from './_imageProxyHelper.js';
+import { handleShareTokens } from './_shareTokensHelper.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IBGE_UF_CACHE = new Map();
@@ -1017,6 +1018,21 @@ export default async function handler(req, res) {
       (typeof req.url === 'string' && req.url.includes('action=img-proxy')));
   if (isImgProxy) {
     return handleImageProxy(req, res);
+  }
+
+  const isShareTokenAction =
+    req.query?.action === 'share-token' ||
+    (typeof req.url === 'string' && req.url.includes('action=share-token'));
+  if (isShareTokenAction) {
+    let body = {};
+    if (req.method === 'POST') {
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        body = {};
+      }
+    }
+    return handleShareTokens(req, res, body);
   }
 
   res.setHeader('Content-Type', 'application/json; charset=utf-8');

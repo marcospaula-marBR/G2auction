@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Header } from './components/Header';
 import { AICopilot } from './components/AICopilot';
 import { PropertyDetailModal } from './components/PropertyDetailModal';
@@ -48,15 +48,30 @@ import {
   scorePropertiesAgainstRadar,
   type UserRadarProfile,
 } from './utils/radarMatchEngine';
-import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles } from 'lucide-react';
+import { validateShareToken, type ShareTokenValidationResult } from './utils/shareTokensService';
+import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles, Lock, Clock } from 'lucide-react';
 
-const APP_VERSION = 'v3.34.0';
+const APP_VERSION = 'v3.35.0';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
   const { tenant } = useTenant();
   const { user, authNotice, clearAuthNotice } = useAuth();
   const [adminBillingBypass, setAdminBillingBypass] = useState(false);
+
+  const [shareTokenStatus, setShareTokenStatus] = useState<ShareTokenValidationResult | null>(null);
+  const validatedTokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const st = new URLSearchParams(window.location.search).get('st')?.trim();
+    if (!st || validatedTokenRef.current === st) return;
+    validatedTokenRef.current = st;
+
+    validateShareToken(st).then((res) => {
+      setShareTokenStatus(res);
+    });
+  }, []);
 
   const tenantAccess = useMemo(() => evaluateTenantAccess(tenant), [tenant]);
 
@@ -347,6 +362,86 @@ function AppContent() {
     );
   }
 
+  if (shareTokenStatus && !shareTokenStatus.ok && !user) {
+    const reasonText =
+      shareTokenStatus.reason === 'REVOKED'
+        ? 'Este link de divulgação foi revogado pelo administrador e não está mais disponível para visitantes.'
+        : shareTokenStatus.reason === 'MAX_VIEWS_REACHED'
+        ? `Este link atingiu o limite máximo de ${shareTokenStatus.maxViews ?? 'acessos'} visualizações permitidas.`
+        : shareTokenStatus.reason === 'EXPIRED'
+        ? `O prazo de acesso público deste link expirou${
+            shareTokenStatus.expiresAt
+              ? ` em ${new Date(shareTokenStatus.expiresAt).toLocaleString('pt-BR')}`
+              : ''
+          }.`
+        : 'Este link de convite é inválido ou já foi encerrado.';
+
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 text-white flex items-center justify-center p-4">
+        <div className="bg-white text-slate-900 w-full max-w-lg rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
+          <div
+            className="p-6 text-white flex items-center justify-between gap-4"
+            style={{
+              background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
+            }}
+          >
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/80 block">
+                {tenant.brandName} · Controle Anti-Viralização
+              </span>
+              <h2 className="text-lg font-black mt-0.5">
+                {shareTokenStatus.reason === 'REVOKED'
+                  ? 'Link de Divulgação Revogado'
+                  : shareTokenStatus.reason === 'MAX_VIEWS_REACHED'
+                  ? 'Limite de Acessos Atingido'
+                  : shareTokenStatus.reason === 'EXPIRED'
+                  ? 'Link de Acesso Expirado'
+                  : 'Link de Acesso Indisponível'}
+              </h2>
+            </div>
+            <div className="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+              <Lock className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="p-6 space-y-4 text-xs sm:text-sm text-slate-700 leading-relaxed">
+            {shareTokenStatus.label && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 text-slate-800 font-bold text-xs">
+                <span>Campanha / Turma: {shareTokenStatus.label}</span>
+              </div>
+            )}
+            <p>{reasonText}</p>
+            <p className="text-xs text-slate-500">
+              Para continuar pesquisando leilões, usando o Radar IA, Raio-X Local e gerando PDFs, assine um plano ou entre com sua conta.
+            </p>
+
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsLandingOpen(true)}
+                className="flex-1 py-3 px-4 rounded-2xl text-white font-black text-xs sm:text-sm shadow-md flex items-center justify-center gap-2"
+                style={{
+                  background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
+                }}
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Conhecer os Planos</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsAuthOpen(true)}
+                className="flex-1 py-3 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2"
+              >
+                <span>Já sou assinante — Entrar</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+      </div>
+    );
+  }
+
   if (tenantAccess.isBlocked && !adminBillingBypass) {
     return (
       <>
@@ -399,6 +494,37 @@ function AppContent() {
       />
 
       <TenantBillingBanner onOpenPlans={() => setIsLandingOpen(true)} />
+
+      {shareTokenStatus?.ok && !user && (
+        <div className="bg-indigo-950 text-indigo-100 px-4 py-2 border-b border-indigo-900 text-xs">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-bold">
+              <Clock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              <span>
+                Acesso de demonstração{shareTokenStatus.label ? ` (${shareTokenStatus.label})` : ''}
+                {shareTokenStatus.expiresAt
+                  ? ` · Válido até ${new Date(shareTokenStatus.expiresAt).toLocaleString('pt-BR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}`
+                  : ''}
+                {shareTokenStatus.maxViews
+                  ? ` · Acesso ${shareTokenStatus.viewsCount ?? 1}/${shareTokenStatus.maxViews}`
+                  : ''}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsLandingOpen(true)}
+              className="px-3 py-1 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-[11px]"
+            >
+              Ver Planos &amp; Assinar
+            </button>
+          </div>
+        </div>
+      )}
 
       {pwaUpdate?.available && (
         <div className="bg-emerald-700 text-white px-4 py-2.5 border-b border-emerald-800 shadow-xs">

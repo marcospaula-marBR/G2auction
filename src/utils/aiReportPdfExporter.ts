@@ -86,7 +86,18 @@ export function buildAiInvestmentReportHtml(
           )} · Andar: ${escapeHtml(p.floorAnalysis?.floorLabel || 'N/I')}</small>
         </td>
         <td>${verdictBadgeHtml(p.verdict)}<br/><small>Score ${p.aiScore}/100</small></td>
-        <td style="text-align:right">${escapeHtml(formatCurrencyBRL(p.financial.effectiveBid))}</td>
+        <td style="text-align:right">
+          ${escapeHtml(
+            formatCurrencyBRL(
+              phase.activePhase === 'FIRST' && phase.activeMinimumPrice > 0
+                ? phase.activeMinimumPrice
+                : p.financial.effectiveBid
+            )
+          )}<br/>
+          <small style="color:#0369a1;font-weight:700;">${escapeHtml(
+            phase.activePhaseShortLabel
+          )}</small>
+        </td>
         <td style="text-align:right"><strong>${escapeHtml(formatCurrencyBRL(p.financial.maxSafeBid))}</strong></td>
         <td style="text-align:right">${escapeHtml(formatCurrencyBRL(p.estimatedMarketValue))}</td>
         <td style="text-align:right;color:${base.roiPct >= 0 ? '#059669' : '#dc2626'}"><strong>${base.roiPct}%</strong><br/><small>TIR ${base.irrAnnualPct}% a.a.</small></td>
@@ -146,7 +157,11 @@ export function buildAiInvestmentReportHtml(
                 phase.isApplicable
                   ? `<div style="margin-top:3px;font-size:9px;color:#075985;background:#e0f2fe;border:1px solid #bae6fd;border-radius:6px;padding:2px 7px;display:inline-block;font-weight:700;">Fase: ${escapeHtml(
                       phase.phaseLabel
-                    )}${phase.scheduleDetail ? ` · ${escapeHtml(phase.scheduleDetail)}` : ''}</div>`
+                    )}${phase.scheduleDetail ? ` · ${escapeHtml(phase.scheduleDetail)}` : ''}${
+                      phase.activePhase === 'FIRST' && phase.activeMinimumPrice > 0
+                        ? ` · Lance 1ª Fase: ${escapeHtml(formatCurrencyBRL(phase.activeMinimumPrice))}`
+                        : ''
+                    }</div>`
                   : ''
               }
             </div>

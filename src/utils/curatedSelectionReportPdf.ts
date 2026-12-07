@@ -142,6 +142,12 @@ export function buildCuratedSelectionReportHtml(
       const addr = extractCleanPropertyAddress(p);
       const gf = extractPropertyGarageAndFloor(p);
       const phase = formatAuctionPhaseForPdf(p);
+      const minSubNote =
+        auction.activePhase === 'FIRST' &&
+        auction.secondAuctionValue &&
+        auction.secondAuctionValue !== minVal
+          ? `2ª Fase: ${formatCurrencyBRL(auction.secondAuctionValue)}`
+          : `Aval: ${appVal > 0 ? formatCurrencyBRL(appVal) : 'N/I'}`;
 
       return `
         <tr>
@@ -154,7 +160,11 @@ export function buildCuratedSelectionReportHtml(
       }</small>
           </td>
           <td>${originPillHtml(item.origin)}</td>
-          <td style="text-align:right"><strong>${minVal > 0 ? escapeHtml(formatCurrencyBRL(minVal)) : 'Sob Cons.'}</strong><br/><small style="color:#64748b;">Aval: ${appVal > 0 ? escapeHtml(formatCurrencyBRL(appVal)) : 'N/I'}</small></td>
+          <td style="text-align:right">
+            <strong>${minVal > 0 ? escapeHtml(formatCurrencyBRL(minVal)) : 'Sob Cons.'}</strong><br/>
+            <small style="color:#0369a1;font-weight:800;">${escapeHtml(auction.activePhaseLabel)}</small><br/>
+            <small style="color:#64748b;">${escapeHtml(minSubNote)}</small>
+          </td>
           <td style="text-align:right;color:${disc >= 40 ? '#059669' : '#0f172a'};"><strong>${disc > 0 && disc < 100 ? `-${disc}%` : 'N/I'}</strong></td>
           <td style="text-align:right;">${area > 0 ? `${area} m²` : 'N/I'}<br/><small style="color:#64748b;">${escapeHtml(gf.garageBadgeText)}</small></td>
           <td>${p.accepts_financing ? '<span style="color:#059669;font-weight:800;">Aceita Financ.</span>' : 'À vista'}</td>
@@ -173,7 +183,13 @@ export function buildCuratedSelectionReportHtml(
       const p = item.property;
       const auction = getAuctionValues(p);
       const minVal =
-        Number(auction.lowestPrice || p.current_minimum_value || p.sale_value || 0) || 0;
+        Number(
+          auction.activeMinimumPrice ||
+            auction.lowestPrice ||
+            p.current_minimum_value ||
+            p.sale_value ||
+            0
+        ) || 0;
       const appVal =
         Number(auction.firstAuctionValue || p.appraisal_value || 0) || 0;
       const area = Number(p.private_area || p.total_area || p.land_area || 0) || 0;
@@ -209,7 +225,21 @@ export function buildCuratedSelectionReportHtml(
             <div>${originPillHtml(item.origin)}</div>
           </div>
           <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:7px;font-size:10px;">
-            <div><span style="color:#64748b;display:block;font-size:8.5px;text-transform:uppercase;">Valor Mínimo</span><strong>${minVal > 0 ? escapeHtml(formatCurrencyBRL(minVal)) : 'Sob Consulta'}</strong></div>
+            <div>
+              <span style="color:#64748b;display:block;font-size:8.5px;text-transform:uppercase;">Mínimo (${escapeHtml(
+                auction.activePhaseShortLabel
+              )})</span>
+              <strong>${minVal > 0 ? escapeHtml(formatCurrencyBRL(minVal)) : 'Sob Consulta'}</strong>
+              ${
+                auction.activePhase === 'FIRST' &&
+                auction.secondAuctionValue &&
+                auction.secondAuctionValue !== minVal
+                  ? `<div style="font-size:8.5px;color:#059669;">2ª Fase: ${escapeHtml(
+                      formatCurrencyBRL(auction.secondAuctionValue)
+                    )}</div>`
+                  : ''
+              }
+            </div>
             <div><span style="color:#64748b;display:block;font-size:8.5px;text-transform:uppercase;">Avaliação</span><strong>${appVal > 0 ? escapeHtml(formatCurrencyBRL(appVal)) : 'N/I'}</strong></div>
             <div><span style="color:#64748b;display:block;font-size:8.5px;text-transform:uppercase;">Área / Garagem</span><strong>${area > 0 ? `${area} m²` : 'N/I'}</strong></div>
             <div><span style="color:#64748b;display:block;font-size:8.5px;text-transform:uppercase;">Financiamento</span><strong>${p.accepts_financing ? 'Sim' : 'À vista / Edital'}</strong></div>
@@ -330,16 +360,26 @@ export function buildCuratedWhatsAppSummary(
   const lines = items.slice(0, 8).map((item, i) => {
     const p = item.property;
     const auction = getAuctionValues(p);
-    const minVal = Number(auction.lowestPrice || p.current_minimum_value || p.sale_value || 0) || 0;
+    const minVal =
+      Number(
+        auction.activeMinimumPrice ||
+          auction.lowestPrice ||
+          p.current_minimum_value ||
+          p.sale_value ||
+          0
+      ) || 0;
     const flag =
       item.origin === 'SELECTED_ONLY'
         ? 'Selecionado (não favoritado)'
         : item.origin === 'FAVORITE_AND_SELECTED'
         ? 'Favoritado + Selecionado'
         : 'Favoritado';
-    return `${i + 1}. *${p.property_type || 'Imóvel'}* em *${p.city}/${p.state}* [${flag}] — ${
-      minVal > 0 ? formatCurrencyBRL(minVal) : 'Sob consulta'
-    }\n   🔗 ${buildPropertyShareUrl(p, tenant)}`;
+    return `${i + 1}. *${p.property_type || 'Imóvel'}* em *${p.city}/${p.state}* [${flag}] (${
+      auction.activePhaseLabel
+    }) — ${minVal > 0 ? formatCurrencyBRL(minVal) : 'Sob consulta'}\n   🔗 ${buildPropertyShareUrl(
+      p,
+      tenant
+    )}`;
   });
 
   const extra = items.length > 8 ? `\n... e mais ${items.length - 8} imóvel(is) no PDF em anexo.` : '';

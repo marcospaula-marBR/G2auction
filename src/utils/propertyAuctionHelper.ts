@@ -3,6 +3,8 @@
  * Suporta Caixa, Santander, Bradesco e leiloeiros oficiais.
  */
 
+export type ActiveAuctionPhase = 'FIRST' | 'SECOND' | 'SINGLE' | 'DIRECT';
+
 export interface AuctionValuesResult {
   hasBothAuctions: boolean;
   hasBoth: boolean;
@@ -19,6 +21,11 @@ export interface AuctionValuesResult {
   higherPriceForFilter: number;
   lowestPrice: number;
   singleAuctionPrice: number;
+  activePhase: ActiveAuctionPhase;
+  activePhaseLabel: string;
+  activePhaseShortLabel: string;
+  activeMinimumPrice: number;
+  isAuction: boolean;
 }
 
 export interface PaymentConditionsResult {
@@ -294,6 +301,32 @@ export function getAuctionValues(prop: any): AuctionValuesResult {
     const higherPriceForFilter = Math.max(firstAuctionValue, secondAuctionValue);
     const lowestPrice = Math.min(firstAuctionValue, secondAuctionValue);
 
+    const modNorm = String(prop.sale_modality || prop.acquisitionType || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+
+    let activePhase: ActiveAuctionPhase = 'SECOND';
+    if (isDate1Active) {
+      activePhase = 'FIRST';
+    } else if (firstAuctionExpired || isDate2Active) {
+      activePhase = 'SECOND';
+    } else if (/1[º°o]?\s*(leilao|praca)/.test(modNorm) && !/2[º°o]?\s*(leilao|praca)/.test(modNorm)) {
+      activePhase = 'FIRST';
+    } else {
+      activePhase = 'SECOND';
+    }
+
+    const isFirstActive = activePhase === 'FIRST';
+    const activePhaseLabel = isFirstActive ? '1º Leilão (1ª Fase)' : '2º Leilão (2ª Fase)';
+    const activePhaseShortLabel = isFirstActive ? '1ª Fase' : '2ª Fase';
+    const activeMinimumPrice = isFirstActive ? firstAuctionValue : secondAuctionValue;
+    const activeNotice = isFirstActive
+      ? '1º Leilão Ativo (Próxima Praça)'
+      : firstAuctionExpired
+      ? '2º Leilão Ativo (1ª Praça já encerrada)'
+      : null;
+
     return {
       hasBothAuctions: true,
       hasBoth: true,
@@ -306,20 +339,53 @@ export function getAuctionValues(prop: any): AuctionValuesResult {
       firstAuctionExpired,
       mainAuctionDate: activeMainDate,
       formattedMainAuctionDate: formattedMain,
-      activeAuctionNotice: firstAuctionExpired ? '2º Leilão Ativo (1ª Praça já encerrada)' : null,
+      activeAuctionNotice: activeNotice,
       higherPriceForFilter,
       lowestPrice,
       singleAuctionPrice: secondAuctionValue,
+      activePhase,
+      activePhaseLabel,
+      activePhaseShortLabel,
+      activeMinimumPrice,
+      isAuction: true,
     };
   }
 
   // Apenas 1 Leilão ou Venda Direta com deságio
   const singlePrice = saleVal > 0 ? saleVal : appraisal;
+  const modRawSingle = String(prop.sale_modality || prop.acquisitionType || '').trim();
+  const modNormSingle = modRawSingle
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  let activePhase: ActiveAuctionPhase = 'DIRECT';
+  let activePhaseLabel = modRawSingle || 'Venda Direta / Online';
+  let activePhaseShortLabel = 'Venda Direta';
+  let isAuction = false;
+
+  if (isDate2Active || /2[º°o]?\s*(leilao|praca)/i.test(modNormSingle)) {
+    activePhase = 'SECOND';
+    activePhaseLabel = '2º Leilão (2ª Fase)';
+    activePhaseShortLabel = '2ª Fase';
+    isAuction = true;
+  } else if (isDate1Active || /1[º°o]?\s*(leilao|praca)/i.test(modNormSingle)) {
+    activePhase = 'FIRST';
+    activePhaseLabel = '1º Leilão (1ª Fase)';
+    activePhaseShortLabel = '1ª Fase';
+    isAuction = true;
+  } else if (/(leilao|licitacao|judicial|praca)/i.test(modNormSingle) || isMainDateActive) {
+    activePhase = 'SINGLE';
+    activePhaseLabel = modRawSingle || 'Leilão (Praça Única)';
+    activePhaseShortLabel = 'Praça Única';
+    isAuction = true;
+  }
+
   return {
     hasBothAuctions: false,
     hasBoth: false,
-    firstAuctionValue: null,
-    secondAuctionValue: null,
+    firstAuctionValue: activePhase === 'FIRST' ? singlePrice : null,
+    secondAuctionValue: activePhase === 'SECOND' ? singlePrice : null,
     firstAuctionDate: null,
     secondAuctionDate: null,
     formattedFirstAuctionDate: null,
@@ -331,6 +397,11 @@ export function getAuctionValues(prop: any): AuctionValuesResult {
     higherPriceForFilter: singlePrice,
     lowestPrice: singlePrice,
     singleAuctionPrice: singlePrice,
+    activePhase,
+    activePhaseLabel,
+    activePhaseShortLabel,
+    activeMinimumPrice: singlePrice,
+    isAuction,
   };
 }
 
@@ -1003,6 +1074,11 @@ export interface AuctionPhasePdfInfo {
   firstPriceValue: number | null;
   secondPriceValue: number | null;
   tone: 'amber' | 'sky' | 'emerald' | 'slate';
+  activePhase: ActiveAuctionPhase;
+  activePhaseLabel: string;
+  activePhaseShortLabel: string;
+  activeMinimumPrice: number;
+  isAuction: boolean;
 }
 
 /**
@@ -1018,6 +1094,11 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
       firstPriceValue: null,
       secondPriceValue: null,
       tone: 'slate',
+      activePhase: 'DIRECT',
+      activePhaseLabel: 'Venda Direta',
+      activePhaseShortLabel: 'Venda Direta',
+      activeMinimumPrice: 0,
+      isAuction: false,
     };
   }
 
@@ -1032,7 +1113,32 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
   const d2 = av.formattedSecondAuctionDate || null;
   const dMain = av.formattedMainAuctionDate || null;
 
+  const baseActive = {
+    activePhase: av.activePhase,
+    activePhaseLabel: av.activePhaseLabel,
+    activePhaseShortLabel: av.activePhaseShortLabel,
+    activeMinimumPrice: av.activeMinimumPrice,
+    isAuction: av.isAuction,
+  };
+
   if (av.hasBoth) {
+    if (av.activePhase === 'FIRST') {
+      const dates: string[] = [];
+      if (d1) dates.push(`1º Leilão: ${d1}`);
+      if (d2) dates.push(`2º Leilão: ${d2}`);
+      if (dates.length === 0 && dMain) dates.push(`Prazo: ${dMain}`);
+
+      return {
+        isApplicable: true,
+        phaseLabel: '1º Leilão Ativo (Próxima Praça · 1ª Fase)',
+        scheduleDetail: dates.length > 0 ? dates.join(' · ') : null,
+        firstPriceValue: av.firstAuctionValue,
+        secondPriceValue: av.secondAuctionValue,
+        tone: 'sky',
+        ...baseActive,
+      };
+    }
+
     if (av.firstAuctionExpired) {
       return {
         isApplicable: true,
@@ -1045,6 +1151,7 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
         firstPriceValue: av.firstAuctionValue,
         secondPriceValue: av.secondAuctionValue,
         tone: 'amber',
+        ...baseActive,
       };
     }
 
@@ -1055,33 +1162,36 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
 
     return {
       isApplicable: true,
-      phaseLabel: d1 && !d2 ? '1º Leilão (com 2ª Praça prevista)' : 'Leilão em 2 Praças (1º e 2º Leilão)',
+      phaseLabel: '2º Leilão (2ª Fase)',
       scheduleDetail: dates.length > 0 ? dates.join(' · ') : null,
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
-      tone: 'sky',
+      tone: 'amber',
+      ...baseActive,
     };
   }
 
-  if (d2 || /2[º°o]?\s*(leilao|praca)/i.test(modLower)) {
+  if (av.activePhase === 'SECOND' || d2 || /2[º°o]?\s*(leilao|praca)/i.test(modLower)) {
     return {
       isApplicable: true,
-      phaseLabel: '2º Leilão',
+      phaseLabel: '2º Leilão (2ª Fase)',
       scheduleDetail: d2 ? `Data: ${d2}` : dMain ? `Data: ${dMain}` : null,
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
       tone: 'amber',
+      ...baseActive,
     };
   }
 
-  if (d1 || /1[º°o]?\s*(leilao|praca)/i.test(modLower)) {
+  if (av.activePhase === 'FIRST' || d1 || /1[º°o]?\s*(leilao|praca)/i.test(modLower)) {
     return {
       isApplicable: true,
-      phaseLabel: '1º Leilão',
+      phaseLabel: '1º Leilão (1ª Fase)',
       scheduleDetail: d1 ? `Data: ${d1}` : dMain ? `Data: ${dMain}` : null,
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
       tone: 'sky',
+      ...baseActive,
     };
   }
 
@@ -1093,6 +1203,7 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
       tone: /direta|online/i.test(modLower) ? 'emerald' : 'slate',
+      ...baseActive,
     };
   }
 
@@ -1104,6 +1215,7 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
       tone: 'sky',
+      ...baseActive,
     };
   }
 
@@ -1114,6 +1226,7 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
     firstPriceValue: av.firstAuctionValue,
     secondPriceValue: av.secondAuctionValue,
     tone: 'slate',
+    ...baseActive,
   };
 }
 

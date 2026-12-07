@@ -85,8 +85,11 @@ import {
   buildPropertyWhatsAppUrl,
   copyPropertyShareLink,
   validateShareLinkParams,
+  buildPlatformHomeUrl,
+  getCanonicalShareId,
   type ShareLinkExpiryHours,
 } from '../utils/propertyShare';
+import { createShareToken, buildControlledShareUrl } from '../utils/shareTokensService';
 
 function sortAndFilterFavoriteItems(
   items: any[],
@@ -1761,6 +1764,41 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                                 )}
                                 <span>{isCopied ? 'Link copiado!' : 'Copiar link do imóvel'}</span>
                               </button>
+                              {user?.isManager && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const propId = getCanonicalShareId(prop);
+                                    const res = await createShareToken({
+                                      tenantId: tenant.id,
+                                      tenantSlug: tenant.slug,
+                                      scope: 'PROPERTY',
+                                      propertyId: propId,
+                                      label: `Imóvel ${prop.city || ''} (${propId})`.trim(),
+                                      expiresInHours: shareExpiryHours,
+                                    });
+                                    if (res.ok && res.item) {
+                                      const ctrlUrl = buildControlledShareUrl(
+                                        buildPlatformHomeUrl(tenant),
+                                        res.item.token,
+                                        propId
+                                      );
+                                      await navigator.clipboard.writeText(ctrlUrl);
+                                      setCopiedShareKey(`${shareKey}-db`);
+                                      window.setTimeout(() => setCopiedShareKey(null), 2500);
+                                    }
+                                  }}
+                                  className="w-full px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-bold flex items-center gap-2 transition-colors text-left"
+                                  title="Cria um token no banco (share_tokens) revogável no White-Label Studio"
+                                >
+                                  <Lock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                  <span>
+                                    {copiedShareKey === `${shareKey}-db`
+                                      ? 'Token banco copiado!'
+                                      : 'Gerar link rastreável (DB)'}
+                                  </span>
+                                </button>
+                              )}
                             </div>
                           )}
                         </>
@@ -1902,25 +1940,56 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                           })()}
                         </div>
 
-                        {/* Valoração Financeira (Se houver 1º e 2º leilão, apresenta ambos) */}
+                        {/* Valoração Financeira (Se houver 1º e 2º leilão, destaca a praça ativa) */}
                         {auctionInfo.hasBothAuctions ? (
-                          <div className="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200 space-y-2 text-xs">
-                            <div className="flex items-center justify-between pb-1.5 border-b border-amber-200/80">
-                              <span className="text-[10px] font-black text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded-md flex items-center gap-1">
-                                ⚡ {auctionInfo.firstAuctionExpired ? '2º LEILÃO ATIVO (1ª PRAÇA ENCERRADA)' : 'LEILÃO EM 2 PRAÇAS'}
+                          <div
+                            className={`p-3.5 rounded-2xl border space-y-2 text-xs ${
+                              auctionInfo.activePhase === 'FIRST'
+                                ? 'bg-sky-50/75 border-sky-200'
+                                : 'bg-amber-50/70 border-amber-200'
+                            }`}
+                          >
+                            <div
+                              className={`flex items-center justify-between pb-1.5 border-b ${
+                                auctionInfo.activePhase === 'FIRST'
+                                  ? 'border-sky-200/80'
+                                  : 'border-amber-200/80'
+                              }`}
+                            >
+                              <span
+                                className={`text-[10px] font-black px-2 py-0.5 rounded-md flex items-center gap-1 ${
+                                  auctionInfo.activePhase === 'FIRST'
+                                    ? 'text-sky-950 bg-sky-100'
+                                    : 'text-amber-900 bg-amber-100/90'
+                                }`}
+                              >
+                                ⚡{' '}
+                                {auctionInfo.activePhase === 'FIRST'
+                                  ? '1º LEILÃO ATIVO (1ª FASE)'
+                                  : auctionInfo.firstAuctionExpired
+                                  ? '2º LEILÃO ATIVO (1ª PRAÇA ENCERRADA)'
+                                  : '2º LEILÃO (2ª FASE)'}
                               </span>
-                              <span className="text-[9px] font-bold text-amber-800" title="Para filtros de preço, o sistema considera o maior valor">
+                              <span className="text-[9px] font-bold text-slate-600" title="Para filtros de preço, o sistema considera o maior valor">
                                 Filtro: {formatCurrencyBRL(auctionInfo.higherPriceForFilter)}
                               </span>
                             </div>
                             <div className="grid grid-cols-2 gap-2">
                               <div>
-                                <span className="text-slate-500 font-bold block text-[9px] uppercase">1º LEILÃO:</span>
-                                <span className="text-xs font-black text-slate-800">
+                                <span className="text-slate-500 font-bold block text-[9px] uppercase">
+                                  1º LEILÃO (1ª FASE):
+                                </span>
+                                <span
+                                  className={
+                                    auctionInfo.activePhase === 'FIRST'
+                                      ? 'text-sm font-black text-sky-700'
+                                      : 'text-xs font-black text-slate-700'
+                                  }
+                                >
                                   {formatCurrencyBRL(auctionInfo.firstAuctionValue)}
                                 </span>
                                 {auctionInfo.formattedFirstAuctionDate ? (
-                                  <span className="text-[10px] font-bold text-amber-900 bg-amber-100/90 px-1.5 py-0.5 rounded block truncate mt-0.5" title={auctionInfo.formattedFirstAuctionDate}>
+                                  <span className="text-[10px] font-bold text-sky-900 bg-sky-100/90 px-1.5 py-0.5 rounded block truncate mt-0.5" title={auctionInfo.formattedFirstAuctionDate}>
                                     📅 {auctionInfo.formattedFirstAuctionDate}
                                   </span>
                                 ) : auctionInfo.firstAuctionExpired ? (
@@ -1928,10 +1997,23 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                                     ⚠️ 1ª Praça encerrada
                                   </span>
                                 ) : null}
+                                {auctionInfo.activePhase === 'FIRST' && (
+                                  <span className="text-[9px] font-black text-sky-800 bg-sky-100 px-1.5 py-0.5 rounded uppercase block mt-1">
+                                    🎯 1ª Fase Ativa
+                                  </span>
+                                )}
                               </div>
                               <div>
-                                <span className="text-slate-500 font-bold block text-[9px] uppercase">2º LEILÃO ({prop.source || 'BANCO'}):</span>
-                                <span className="text-sm font-black text-emerald-600">
+                                <span className="text-slate-500 font-bold block text-[9px] uppercase">
+                                  2º LEILÃO (2ª FASE):
+                                </span>
+                                <span
+                                  className={
+                                    auctionInfo.activePhase === 'SECOND'
+                                      ? 'text-sm font-black text-emerald-600'
+                                      : 'text-xs font-extrabold text-emerald-700'
+                                  }
+                                >
                                   {formatCurrencyBRL(auctionInfo.secondAuctionValue)}
                                 </span>
                                 {auctionInfo.formattedSecondAuctionDate ? (
@@ -1939,9 +2021,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                                     📅 {auctionInfo.formattedSecondAuctionDate}
                                   </span>
                                 ) : null}
-                                {auctionInfo.firstAuctionExpired && (
+                                {auctionInfo.activePhase === 'SECOND' && (
                                   <span className="text-[9px] font-black text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded uppercase block mt-1">
-                                    🎯 Praça Ativa
+                                    🎯 2ª Fase Ativa
                                   </span>
                                 )}
                               </div>
@@ -1969,11 +2051,22 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                             )}
                             <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 grid grid-cols-2 gap-2 text-xs">
                               <div>
-                                <span className="text-slate-400 font-bold block text-[9px] uppercase">
-                                  PREÇO MÍNIMO {prop.source || 'CAIXA'}:
+                                <span className="text-slate-500 font-bold block text-[9px] uppercase">
+                                  {auctionInfo.isAuction
+                                    ? `LANCE MÍN. · ${auctionInfo.activePhaseShortLabel}`
+                                    : `PREÇO MÍNIMO ${prop.source || 'CAIXA'}`}
+                                  :
                                 </span>
-                                <span className="text-base font-black text-emerald-600">
-                                  {prop.current_minimum_value || prop.sale_value ? formatCurrencyBRL(prop.current_minimum_value || prop.sale_value) : 'Sob Consulta'}
+                                <span
+                                  className={`text-base font-black ${
+                                    auctionInfo.activePhase === 'FIRST'
+                                      ? 'text-sky-700'
+                                      : 'text-emerald-600'
+                                  }`}
+                                >
+                                  {auctionInfo.activeMinimumPrice > 0
+                                    ? formatCurrencyBRL(auctionInfo.activeMinimumPrice)
+                                    : 'Sob Consulta'}
                                 </span>
                               </div>
 
@@ -2327,19 +2420,52 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 const aInfo = getAuctionValues(selectedDetailProperty);
                 if (aInfo.hasBothAuctions) {
                   return (
-                    <div className="bg-amber-50/70 p-4 rounded-2xl border border-amber-200 space-y-3">
-                      <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-amber-200">
-                        <span className="text-xs font-black text-amber-900 bg-amber-100 px-2.5 py-0.5 rounded-md flex items-center gap-1">
-                          ⚡ {aInfo.firstAuctionExpired ? '2º LEILÃO ATIVO (1ª PRAÇA JÁ ENCERRADA)' : 'LEILÃO EM 2 PRAÇAS (1º E 2º LEILÃO)'}
+                    <div
+                      className={`p-4 rounded-2xl border space-y-3 ${
+                        aInfo.activePhase === 'FIRST'
+                          ? 'bg-sky-50/75 border-sky-200'
+                          : 'bg-amber-50/70 border-amber-200'
+                      }`}
+                    >
+                      <div
+                        className={`flex items-center justify-between flex-wrap gap-2 pb-2 border-b ${
+                          aInfo.activePhase === 'FIRST' ? 'border-sky-200' : 'border-amber-200'
+                        }`}
+                      >
+                        <span
+                          className={`text-xs font-black px-2.5 py-0.5 rounded-md flex items-center gap-1 ${
+                            aInfo.activePhase === 'FIRST'
+                              ? 'text-sky-950 bg-sky-100'
+                              : 'text-amber-900 bg-amber-100'
+                          }`}
+                        >
+                          ⚡{' '}
+                          {aInfo.activePhase === 'FIRST'
+                            ? '1º LEILÃO ATIVO (PRÓXIMA PRAÇA · 1ª FASE)'
+                            : aInfo.firstAuctionExpired
+                            ? '2º LEILÃO ATIVO (1ª PRAÇA JÁ ENCERRADA)'
+                            : '2º LEILÃO ATIVO (2ª FASE)'}
                         </span>
-                        <span className="text-[11px] font-bold text-amber-800" title="Para filtros de preço, o sistema utiliza o maior valor">
+                        <span className="text-[11px] font-bold text-slate-600" title="Para filtros de preço, o sistema utiliza o maior valor">
                           Filtro de busca utiliza o maior valor: {formatCurrencyBRL(aInfo.higherPriceForFilter)}
                         </span>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div className="bg-white p-3 rounded-xl border border-amber-200/80">
-                          <span className="text-slate-400 font-bold block text-[10px]">1º LEILÃO:</span>
-                          <span className="text-base font-black text-slate-800">
+                        <div
+                          className={`bg-white p-3 rounded-xl border ${
+                            aInfo.activePhase === 'FIRST'
+                              ? 'border-sky-400 ring-2 ring-sky-100'
+                              : 'border-amber-200/80'
+                          }`}
+                        >
+                          <span className="text-slate-500 font-bold block text-[10px]">
+                            1º LEILÃO (1ª FASE{aInfo.activePhase === 'FIRST' ? ' · LANCE ATUAL' : ''}):
+                          </span>
+                          <span
+                            className={`text-base font-black ${
+                              aInfo.activePhase === 'FIRST' ? 'text-sky-700 text-lg' : 'text-slate-700'
+                            }`}
+                          >
                             {formatCurrencyBRL(aInfo.firstAuctionValue)}
                           </span>
                           {aInfo.formattedFirstAuctionDate ? (
@@ -2351,9 +2477,22 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                               ⚠️ 1ª Praça já encerrada
                             </span>
                           ) : null}
+                          {aInfo.activePhase === 'FIRST' && (
+                            <span className="text-[10px] font-black text-sky-800 bg-sky-100 px-1.5 py-0.5 rounded uppercase inline-block mt-1">
+                              🎯 1ª Fase Ativa
+                            </span>
+                          )}
                         </div>
-                        <div className="bg-white p-3 rounded-xl border border-emerald-200">
-                          <span className="text-slate-400 font-bold block text-[10px]">2º LEILÃO (LANCE MÍNIMO):</span>
+                        <div
+                          className={`bg-white p-3 rounded-xl border ${
+                            aInfo.activePhase === 'SECOND'
+                              ? 'border-emerald-400 ring-2 ring-emerald-100'
+                              : 'border-emerald-200'
+                          }`}
+                        >
+                          <span className="text-slate-500 font-bold block text-[10px]">
+                            2º LEILÃO (2ª FASE{aInfo.activePhase === 'SECOND' ? ' · LANCE MÍNIMO' : ''}):
+                          </span>
                           <span className="text-lg font-black text-emerald-600">
                             {formatCurrencyBRL(aInfo.secondAuctionValue)}
                           </span>
@@ -2362,9 +2501,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                               📅 {aInfo.formattedSecondAuctionDate}
                             </span>
                           )}
-                          {aInfo.firstAuctionExpired && (
+                          {aInfo.activePhase === 'SECOND' && (
                             <span className="text-[10px] font-black text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded uppercase inline-block mt-1">
-                              🎯 Praça Ativa
+                              🎯 2ª Fase Ativa
                             </span>
                           )}
                         </div>
@@ -2379,7 +2518,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                       {aInfo.formattedMainAuctionDate && (
                         <div className="bg-white border border-amber-300 p-2.5 rounded-xl flex items-center justify-between mt-2">
                           <span className="text-amber-950 font-black text-xs uppercase flex items-center gap-1.5">
-                            📅 Data do Leilão Ativo:
+                            📅 Data do Leilão Ativo ({aInfo.activePhaseShortLabel}):
                           </span>
                           <span className="text-amber-950 font-black text-xs bg-amber-100 px-2.5 py-0.5 rounded-lg border border-amber-300 shadow-2xs">
                             {aInfo.formattedMainAuctionDate}
@@ -2395,7 +2534,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                     {aInfo.formattedMainAuctionDate && (
                       <div className="bg-orange-50 border border-orange-200 p-3 rounded-xl flex items-center justify-between">
                         <span className="text-orange-900 font-bold text-xs uppercase flex items-center gap-1.5">
-                          📅 Data do Leilão / Prazo para Propostas:
+                          📅 Data do Leilão / Prazo ({aInfo.activePhaseLabel}):
                         </span>
                         <span className="text-orange-950 font-black text-xs bg-white px-2.5 py-1 rounded-lg border border-orange-200 shadow-2xs">
                           {aInfo.formattedMainAuctionDate}
@@ -2404,9 +2543,20 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                     )}
                     <div className="grid grid-cols-3 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
                       <div>
-                        <span className="text-slate-400 font-bold block text-[10px]">PREÇO MÍNIMO {selectedDetailProperty.source || 'CAIXA'}:</span>
-                        <span className="text-lg font-black text-emerald-600">
-                          {selectedDetailProperty.current_minimum_value || selectedDetailProperty.sale_value ? formatCurrencyBRL(selectedDetailProperty.current_minimum_value || selectedDetailProperty.sale_value) : 'Sob Consulta'}
+                        <span className="text-slate-500 font-bold block text-[10px] uppercase">
+                          {aInfo.isAuction
+                            ? `LANCE MÍNIMO · ${aInfo.activePhaseLabel}`
+                            : `PREÇO MÍNIMO ${selectedDetailProperty.source || 'CAIXA'}`}
+                          :
+                        </span>
+                        <span
+                          className={`text-lg font-black ${
+                            aInfo.activePhase === 'FIRST' ? 'text-sky-700' : 'text-emerald-600'
+                          }`}
+                        >
+                          {aInfo.activeMinimumPrice > 0
+                            ? formatCurrencyBRL(aInfo.activeMinimumPrice)
+                            : 'Sob Consulta'}
                         </span>
                       </div>
 

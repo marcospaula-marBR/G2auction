@@ -1,20 +1,55 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
-  X, Palette, EyeOff, Eye, Copy, Check, Sparkles, Building2,
-  Percent, Sliders, RotateCcw, Shield, Upload, CreditCard, Globe,
+  X,
+  Palette,
+  EyeOff,
+  Eye,
+  Copy,
+  Check,
+  Sparkles,
+  Building2,
+  Percent,
+  Sliders,
+  RotateCcw,
+  Shield,
+  Upload,
+  CreditCard,
+  Globe,
+  Clock,
+  Link2,
+  Lock,
+  Loader2,
+  Ban,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import { useTenant, type TenantFeatures } from '../config/tenant';
+import { useAuth } from '../config/auth';
 import { getTenantIconUrl } from '../utils/brandingIcons';
 import {
   evaluateTenantAccess,
   getSubscriptionStatusMeta,
   PLAN_CATALOG,
+  type TenantPlan,
+  type TenantSubscriptionStatus,
 } from '../utils/tenantBilling';
+import { updateTenantInSupabase } from '../utils/adminStakeholdersService';
+import {
+  createShareToken,
+  listShareTokens,
+  revokeShareToken,
+  reactivateShareToken,
+  buildControlledShareUrl,
+  type ShareTokenRecord,
+} from '../utils/shareTokensService';
 
 interface WhiteLabelStudioModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const COLOR_SWATCHES = [
   { label: 'Slate Executivo', primary: '#0f172a', accent: '#2563eb' },
@@ -35,28 +70,227 @@ const FEATURE_LABELS: { key: keyof TenantFeatures; label: string; desc: string }
   { key: 'adminSync', label: 'Painel Admin / Carga dos Bancos', desc: 'Exibe a aba técnica de sincronização e robôs' },
 ];
 
+function toDateInputValue(iso?: string | null): string {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toISOString().slice(0, 10);
+  } catch {
+    return '';
+  }
+}
+
+function addDaysIso(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString();
+}
+
 export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ isOpen, onClose }) => {
-  const { tenant, updateTenant, applyPreset, resetTenant, getShareableWhiteLabelUrl } = useTenant();
+  const {
+    tenant,
+    updateTenant,
+    applyPreset,
+    resetTenant,
+    refreshTenantFromDb,
+    getShareableWhiteLabelUrl,
+  } = useTenant();
+  const { user } = useAuth();
+
   const [copied, setCopied] = useState(false);
 
-  if (!isOpen) return null;
+  // Estado editável de Plano & Trial
+  const [editPlan, setEditPlan] = useState<TenantPlan>(tenant.plan);
+  const [editSubStatus, setEditSubStatus] = useState<TenantSubscriptionStatus>(
+    tenant.subscriptionStatus
+  );
+  const [editTrialDate, setEditTrialDate] = useState<string>(toDateInputValue(tenant.trialEndsAt));
+  const [savingBilling, setSavingBilling] = useState(false);
+  const [billingFeedback, setBillingFeedback] = useState<{
+    type: 'ok' | 'err';
+    msg: string;
+  } | null>(null);
 
-  const handleCopyUrl = async () => {
-    const url = getShareableWhiteLabelUrl();
+  // Estado de geração & gestão de Links Protegidos (`share_tokens`)
+  const [linkLabel, setLinkLabel] = useState<string>('');
+  const [linkExpiryHours, setLinkExpiryHours] = useState<number | null>(72);
+  const [linkMaxViews, setLinkMaxViews] = useState<string>('');
+  const [generatingToken, setGeneratingToken] = useState(false);
+  const [generatedControlledUrl, setGeneratedControlledUrl] = useState<string | null>(null);
+  const [tokenFeedback, setTokenFeedback] = useState<{
+    type: 'ok' | 'err';
+    msg: string;
+  } | null>(null);
+  const [tokensList, setTokensList] = useState<ShareTokenRecord[]>([]);
+  const [loadingTokens, setLoadingTokens] = useState(false);
+  const [copiedTokenId, setCopiedTokenId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setEditPlan(tenant.plan);
+    setEditSubStatus(tenant.subscriptionStatus);
+    setEditTrialDate(toDateInputValue(tenant.trialEndsAt));
+    setBillingFeedback(null);
+  }, [isOpen, tenant.id, tenant.plan, tenant.subscriptionStatus, tenant.trialEndsAt]);
+
+  const loadTokens = useCallback(async () => {
+    if (!user?.isManager) return;
+    setLoadingTokens(true);
     try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    } catch {
-      window.prompt('Copie o link demo White-Label:', url);
+      const res = await listShareTokens(tenant.slug);
+      if (res.ok) {
+        setTokensList(res.items);
+      }
+    } finally {
+      setLoadingTokens(false);
     }
-  };
+  }, [tenant.slug, user?.isManager]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    loadTokens();
+  }, [isOpen, loadTokens]);
+
+  if (!isOpen) return null;
 
   const isWhiteLabelMode = tenant.slug === 'whitelabel';
   const access = evaluateTenantAccess(tenant);
   const subMeta = getSubscriptionStatusMeta(tenant.subscriptionStatus, access.trialDaysRemaining);
   const planMeta = PLAN_CATALOG[tenant.plan] || PLAN_CATALOG.PRO;
   const shareUrl = getShareableWhiteLabelUrl();
+
+  const handleCopyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      window.prompt('Copie o link direto:', shareUrl);
+    }
+  };
+
+  const handleSelectTrialDays = (days: number) => {
+    setEditSubStatus('TRIAL');
+    setEditTrialDate(addDaysIso(days).slice(0, 10));
+  };
+
+  const handleSaveBillingSettings = async () => {
+    setSavingBilling(true);
+    setBillingFeedback(null);
+
+    const nextPlanMeta = PLAN_CATALOG[editPlan] || PLAN_CATALOG.PRO;
+    const resolvedTrialIso =
+      editSubStatus === 'TRIAL'
+        ? editTrialDate
+          ? new Date(`${editTrialDate}T23:59:59`).toISOString()
+          : addDaysIso(7)
+        : null;
+    const nextActive = editSubStatus !== 'SUSPENDED' && editSubStatus !== 'CANCELED';
+
+    // Atualiza imediatamente no ambiente ativo
+    updateTenant({
+      plan: editPlan,
+      subscriptionStatus: editSubStatus,
+      trialEndsAt: resolvedTrialIso,
+      aiCreditsLimit: nextPlanMeta.defaultAiCredits,
+      active: nextActive,
+    });
+
+    if (user?.isManager && UUID_REGEX.test(tenant.id)) {
+      const res = await updateTenantInSupabase(tenant.id, {
+        plan: editPlan,
+        subscription_status: editSubStatus,
+        trial_ends_at: resolvedTrialIso,
+        ai_credits_limit: nextPlanMeta.defaultAiCredits,
+        active: nextActive,
+      });
+
+      if (!res.ok) {
+        setBillingFeedback({
+          type: 'err',
+          msg: `Aplicado localmente, mas falhou ao gravar no Supabase: ${res.error}`,
+        });
+        setSavingBilling(false);
+        return;
+      }
+      await refreshTenantFromDb(tenant.slug);
+      setBillingFeedback({
+        type: 'ok',
+        msg:
+          editSubStatus === 'TRIAL'
+            ? `Trial salvo no banco até ${new Date(resolvedTrialIso!).toLocaleDateString('pt-BR')} (${nextPlanMeta.label}).`
+            : `Plano ${nextPlanMeta.label} (${editSubStatus}) salvo no Supabase com sucesso.`,
+      });
+    } else {
+      setBillingFeedback({
+        type: 'ok',
+        msg:
+          editSubStatus === 'TRIAL' && resolvedTrialIso
+            ? `Degustação aplicada na sessão até ${new Date(resolvedTrialIso).toLocaleDateString('pt-BR')}.`
+            : `Configuração de plano aplicada na sessão.`,
+      });
+    }
+    setSavingBilling(false);
+  };
+
+  const handleGenerateControlledToken = async () => {
+    setGeneratingToken(true);
+    setTokenFeedback(null);
+    try {
+      const parsedMax = linkMaxViews.trim() ? Number(linkMaxViews.trim()) : null;
+      const res = await createShareToken({
+        tenantId: UUID_REGEX.test(tenant.id) ? tenant.id : null,
+        tenantSlug: tenant.slug || 'whitelabel',
+        scope: 'COURSE_CAMPAIGN',
+        label: linkLabel.trim() || `Divulgação ${tenant.brandName}`,
+        expiresInHours: linkExpiryHours,
+        maxViews: parsedMax && Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : null,
+        trialDays: editSubStatus === 'TRIAL' && editTrialDate ? Math.max(1, Math.ceil((new Date(`${editTrialDate}T23:59:59`).getTime() - Date.now()) / 86400000)) : null,
+      });
+
+      if (!res.ok || !res.item) {
+        setTokenFeedback({
+          type: 'err',
+          msg: res.error || 'Não foi possível gerar o link protegido.',
+        });
+        return;
+      }
+
+      const fullUrl = buildControlledShareUrl(shareUrl, res.item.token);
+      setGeneratedControlledUrl(fullUrl);
+      setTokensList((prev) => [res.item!, ...prev]);
+
+      try {
+        await navigator.clipboard.writeText(fullUrl);
+        setTokenFeedback({
+          type: 'ok',
+          msg: 'Link protegido criado no banco de dados e copiado para sua área de transferência!',
+        });
+      } catch {
+        setTokenFeedback({
+          type: 'ok',
+          msg: 'Link protegido criado no banco de dados! Copie no campo abaixo.',
+        });
+      }
+    } finally {
+      setGeneratingToken(false);
+    }
+  };
+
+  const handleRevokeToken = async (item: ShareTokenRecord) => {
+    const res = await revokeShareToken({ id: item.id });
+    if (res.ok && res.item) {
+      setTokensList((prev) => prev.map((t) => (t.id === item.id ? res.item! : t)));
+    }
+  };
+
+  const handleReactivateToken = async (item: ShareTokenRecord) => {
+    const res = await reactivateShareToken({ id: item.id }, linkExpiryHours || 72);
+    if (res.ok && res.item) {
+      setTokensList((prev) => prev.map((t) => (t.id === item.id ? res.item! : t)));
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
@@ -69,7 +303,7 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
             </div>
             <div>
               <span className="text-[10px] font-black uppercase tracking-widest text-sky-400 block">
-                Multi-Tenant & Comercialização B2B
+                Multi-Tenant, Trial &amp; Controle de Links
               </span>
               <h2 className="text-lg font-black text-white">White-Label Studio</h2>
             </div>
@@ -93,15 +327,17 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
                   <Sparkles className="w-4 h-4 text-sky-600" /> Modo de Apresentação Comercial
                 </h3>
                 <p className="text-slate-500 text-[11px] mt-0.5">
-                  Alterne instantaneamente para demonstrações sem logotipo para imobiliárias, escritórios e fundos.
+                  Alterne instantaneamente entre ArremateOS (neutro) e G2 AUCTION, ou gere links com expiração controlada.
                 </p>
               </div>
               <button
+                type="button"
                 onClick={handleCopyUrl}
-                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold flex items-center gap-1.5 transition-colors"
+                className="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold flex items-center gap-1.5 transition-colors"
+                title="Copia a URL simples sem token de expiração"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? 'Link Copiado!' : 'Copiar Link Demo (?wl=1)'}</span>
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copied ? 'Copiado!' : 'Copiar Link Direto'}</span>
               </button>
             </div>
 
@@ -142,12 +378,12 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
             </div>
           </div>
 
-          {/* Plano, Degustação, Domínio & Créditos IA */}
-          <div className="bg-slate-900 text-white p-4 rounded-2xl border border-slate-800 space-y-3">
+          {/* Plano, Ativação de Trial & Licenciamento (100% Editável) */}
+          <div className="bg-slate-900 text-white p-4 sm:p-5 rounded-2xl border border-slate-800 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <CreditCard className="w-4 h-4 text-sky-400" />
-                <span className="font-black text-sm">Plano {planMeta.label}</span>
+                <span className="font-black text-sm">Plano &amp; Degustação (Trial): {planMeta.label}</span>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${subMeta.badgeClass}`}>
                   {subMeta.label}
                 </span>
@@ -166,24 +402,385 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 pt-1">
-              <span className="inline-flex items-center gap-1.5 truncate max-w-full">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+                  Plano Contratado / Demo
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['STARTER', 'PRO', 'ENTERPRISE'] as TenantPlan[]).map((pId) => (
+                    <button
+                      key={pId}
+                      type="button"
+                      onClick={() => setEditPlan(pId)}
+                      className={`py-2 px-2 rounded-xl font-black text-[11px] border transition-colors ${
+                        editPlan === pId
+                          ? 'bg-sky-500 text-slate-950 border-sky-400'
+                          : 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      {PLAN_CATALOG[pId].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+                  Status da Assinatura
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'ACTIVE', label: 'Ativo' },
+                      { id: 'TRIAL', label: 'Trial' },
+                      { id: 'PAST_DUE', label: 'Pendente' },
+                      { id: 'SUSPENDED', label: 'Suspenso' },
+                    ] as { id: TenantSubscriptionStatus; label: string }[]
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => {
+                        setEditSubStatus(st.id);
+                        if (st.id === 'TRIAL' && !editTrialDate) {
+                          setEditTrialDate(addDaysIso(7).slice(0, 10));
+                        }
+                      }}
+                      className={`py-2 px-2 rounded-xl font-black text-[11px] border transition-colors ${
+                        editSubStatus === st.id
+                          ? st.id === 'TRIAL'
+                            ? 'bg-amber-400 text-slate-950 border-amber-300'
+                            : st.id === 'SUSPENDED'
+                            ? 'bg-red-500 text-white border-red-400'
+                            : 'bg-emerald-500 text-slate-950 border-emerald-400'
+                          : 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {editSubStatus === 'TRIAL' && (
+              <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-black text-amber-300 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" /> Definir Prazo do Trial (Degustação)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[3, 7, 14, 30].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => handleSelectTrialDays(d)}
+                        className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-amber-400 hover:text-slate-950 text-slate-200 font-bold text-[10px] border border-slate-700 transition-colors"
+                      >
+                        +{d} dias
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-[11px] text-slate-300 font-bold">Expira em:</label>
+                  <input
+                    type="date"
+                    value={editTrialDate}
+                    onChange={(e) => setEditTrialDate(e.target.value)}
+                    className="bg-slate-900 border border-slate-600 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
+                  />
+                  <span className="text-[10px] text-slate-400">
+                    Após essa data, visitantes sem assinatura ativa verão o bloqueio de degustação encerrada.
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 truncate max-w-md">
                 <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                 <span className="truncate">
-                  {tenant.customDomain
-                    ? `Domínio próprio: ${tenant.customDomain}`
-                    : `Endereço compartilhado: ${shareUrl}`}
+                  {tenant.customDomain ? `Domínio próprio: ${tenant.customDomain}` : shareUrl}
                 </span>
               </span>
+
               <button
                 type="button"
-                onClick={handleCopyUrl}
-                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold inline-flex items-center gap-1"
+                disabled={savingBilling}
+                onClick={handleSaveBillingSettings}
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md disabled:opacity-60"
               >
-                {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                <span>{copied ? 'Copiado!' : 'Copiar Link'}</span>
+                {savingBilling ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>{savingBilling ? 'Salvando...' : 'Salvar Plano & Trial'}</span>
               </button>
             </div>
+
+            {billingFeedback && (
+              <div
+                className={`p-2.5 rounded-xl text-[11px] font-bold flex items-center gap-2 ${
+                  billingFeedback.type === 'ok'
+                    ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
+                    : 'bg-red-500/20 border border-red-400/40 text-red-200'
+                }`}
+              >
+                {billingFeedback.type === 'ok' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{billingFeedback.msg}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Gerador & Controle de Links Protegidos (`share_tokens`) — Para Cursos e Divulgação */}
+          <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-black text-indigo-950 text-sm flex items-center gap-1.5">
+                  <Lock className="w-4 h-4 text-indigo-600" /> Links Protegidos Anti-Viralização (Cursos &amp; Campanhas)
+                </h3>
+                <p className="text-[11px] text-indigo-900 mt-0.5">
+                  Gere links únicos validados no servidor (`share_tokens`). Funciona até em aba anônima: ao vencer o prazo, atingir o limite de acessos ou ser revogado, o acesso é bloqueado automaticamente.
+                </p>
+              </div>
+              {user?.isManager && (
+                <button
+                  type="button"
+                  onClick={loadTokens}
+                  disabled={loadingTokens}
+                  className="px-2.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-indigo-800 font-bold text-[11px] inline-flex items-center gap-1 hover:bg-indigo-100"
+                >
+                  <RefreshCw className={`w-3 h-3 ${loadingTokens ? 'animate-spin' : ''}`} />
+                  <span>Atualizar Lista</span>
+                </button>
+              )}
+            </div>
+
+            {!user?.isManager ? (
+              <div className="bg-white border border-indigo-200 rounded-xl p-3 text-[11px] text-slate-700">
+                Faça login como <strong>Administrador / Gestor</strong> para gerar, rastrear e revogar links controlados no banco de dados.
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-white p-3.5 rounded-2xl border border-indigo-100">
+                  <div className="sm:col-span-5 space-y-1">
+                    <label className="font-bold text-slate-700 block text-[11px]">
+                      Identificação do Link / Turma
+                    </label>
+                    <input
+                      type="text"
+                      value={linkLabel}
+                      onChange={(e) => setLinkLabel(e.target.value)}
+                      placeholder="Ex: Turma Curso Leilões Dez/2026"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-900"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-4 space-y-1">
+                    <label className="font-bold text-slate-700 block text-[11px]">Validade do Link</label>
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        { h: 24, label: '24h' },
+                        { h: 72, label: '72h' },
+                        { h: 168, label: '7d' },
+                        { h: 360, label: '15d' },
+                        { h: 720, label: '30d' },
+                        { h: null, label: 'Sem prazo' },
+                      ].map((opt) => (
+                        <button
+                          key={String(opt.h)}
+                          type="button"
+                          onClick={() => setLinkExpiryHours(opt.h)}
+                          className={`px-2 py-1.5 rounded-lg text-[10px] font-black border transition-colors ${
+                            linkExpiryHours === opt.h
+                              ? 'bg-indigo-700 text-white border-indigo-700'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-3 space-y-1">
+                    <label className="font-bold text-slate-700 block text-[11px]">Limite de Acessos</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={linkMaxViews}
+                      onChange={(e) => setLinkMaxViews(e.target.value)}
+                      placeholder="Ilimitado (ou nº)"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-12 flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-1 text-[10px] text-slate-500">
+                      <span>Atalhos de limite:</span>
+                      {[
+                        { v: '', l: 'Ilimitado' },
+                        { v: '50', l: '50' },
+                        { v: '100', l: '100' },
+                        { v: '250', l: '250' },
+                      ].map((q) => (
+                        <button
+                          key={q.l}
+                          type="button"
+                          onClick={() => setLinkMaxViews(q.v)}
+                          className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                        >
+                          {q.l}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={generatingToken}
+                      onClick={handleGenerateControlledToken}
+                      className="px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-black text-xs inline-flex items-center gap-1.5 shadow-sm disabled:opacity-60"
+                    >
+                      {generatingToken ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Link2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {generatingToken ? 'Gerando...' : 'Gerar & Copiar Link Protegido'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {generatedControlledUrl && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[10px] font-black uppercase text-emerald-800 block">
+                        URL Protegida Pronta para Divulgação:
+                      </span>
+                      <code className="text-[11px] font-bold text-slate-900 break-all">
+                        {generatedControlledUrl}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(generatedControlledUrl);
+                        setCopiedTokenId('latest');
+                        setTimeout(() => setCopiedTokenId(null), 2000);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] shrink-0"
+                    >
+                      {copiedTokenId === 'latest' ? 'Copiado!' : 'Copiar URL'}
+                    </button>
+                  </div>
+                )}
+
+                {tokenFeedback && (
+                  <div
+                    className={`p-2.5 rounded-xl text-[11px] font-bold ${
+                      tokenFeedback.type === 'ok'
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : 'bg-red-100 text-red-900'
+                    }`}
+                  >
+                    {tokenFeedback.msg}
+                  </div>
+                )}
+
+                {tokensList.length > 0 && (
+                  <div className="bg-white rounded-2xl border border-indigo-100 divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                    {tokensList.map((tk) => {
+                      const isExpired = tk.expires_at ? Date.now() > new Date(tk.expires_at).getTime() : false;
+                      const isMaxed =
+                        typeof tk.max_views === 'number' && tk.max_views > 0 && tk.views_count >= tk.max_views;
+                      const statusBadge = tk.revoked
+                        ? { label: 'Revogado', cls: 'bg-red-100 text-red-800' }
+                        : isExpired
+                        ? { label: 'Expirado', cls: 'bg-amber-100 text-amber-800' }
+                        : isMaxed
+                        ? { label: 'Limite atingido', cls: 'bg-amber-100 text-amber-800' }
+                        : { label: 'Ativo', cls: 'bg-emerald-100 text-emerald-800' };
+
+                      const tkUrl = buildControlledShareUrl(shareUrl, tk.token, tk.property_id);
+
+                      return (
+                        <div
+                          key={tk.id}
+                          className="p-3 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-black text-slate-900 truncate">
+                                {tk.label || tk.token}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full font-black text-[9.5px] ${statusBadge.cls}`}>
+                                {statusBadge.label}
+                              </span>
+                              <span className="text-[10px] text-slate-500 font-mono">
+                                ?st={tk.token}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              <strong>{tk.views_count}</strong> acessos ({tk.unique_visitors_count} únicos)
+                              {tk.max_views ? ` / máx ${tk.max_views}` : ' (sem limite)'} ·{' '}
+                              {tk.expires_at
+                                ? `Expira em ${new Date(tk.expires_at).toLocaleString('pt-BR', {
+                                    day: '2-digit',
+                                    month: '2-digit',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}`
+                                : 'Sem prazo'}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(tkUrl);
+                                setCopiedTokenId(tk.id);
+                                setTimeout(() => setCopiedTokenId(null), 2000);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold"
+                            >
+                              {copiedTokenId === tk.id ? 'Copiado!' : 'Copiar'}
+                            </button>
+                            {!tk.revoked ? (
+                              <button
+                                type="button"
+                                onClick={() => handleRevokeToken(tk)}
+                                className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-black inline-flex items-center gap-1"
+                              >
+                                <Ban className="w-3 h-3" />
+                                <span>Revogar</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleReactivateToken(tk)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-black"
+                              >
+                                Reativar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
           {/* Identidade do Tenant */}

@@ -95,14 +95,17 @@ export function computePropertyViabilityForReport(
   const mv = dossier?.marketValuation || null;
 
   const rawOffer =
-    Number(
-      rawProperty?.secondAuctionPrice ||
-        rawProperty?.current_minimum_value ||
-        rawProperty?.sale_value ||
-        auctionVals.lowestPrice ||
-        adapted.secondAuctionPrice ||
-        0
-    ) || 0;
+    auctionVals.activePhase === 'FIRST' && auctionVals.activeMinimumPrice > 0
+      ? auctionVals.activeMinimumPrice
+      : Number(
+          auctionVals.activeMinimumPrice ||
+            rawProperty?.secondAuctionPrice ||
+            rawProperty?.current_minimum_value ||
+            rawProperty?.sale_value ||
+            auctionVals.lowestPrice ||
+            adapted.secondAuctionPrice ||
+            0
+        ) || 0;
 
   const rawAppraisal =
     Number(
@@ -412,6 +415,23 @@ export function buildLocationFullReportHtml(
 
   const propertyShareUrl = buildPropertyShareUrl(property, tenant);
   const phase = offerInfo.auctionPhase;
+
+  const offerKpiTitle =
+    phase?.activePhase === 'FIRST'
+      ? 'Lance Mínimo · 1ª Fase (1º Leilão)'
+      : phase?.activePhase === 'SECOND'
+      ? 'Lance Mínimo · 2ª Fase (2º Leilão)'
+      : phase?.activePhase === 'SINGLE'
+      ? 'Lance Mínimo · Leilão'
+      : 'Valor da Oferta / Venda Direta';
+  const offerKpiSub =
+    phase?.activePhase === 'FIRST' && phase?.secondPriceValue && phase.secondPriceValue !== offerInfo.offerPrice
+      ? `2ª Fase (se não arrematado): ${formatCurrencyBRL(phase.secondPriceValue)}`
+      : offerInfo.pricePerM2Offer
+      ? `R$ ${offerInfo.pricePerM2Offer.toLocaleString('pt-BR')}/m² · ${phase?.activePhaseShortLabel || 'Oferta'}`
+      : phase?.isAuction
+      ? `Lance mínimo ativo (${phase.activePhaseShortLabel})`
+      : 'Lance mínimo atual';
   const phaseColors =
     phase?.tone === 'amber'
       ? { bg: '#fef3c7', fg: '#92400e', border: '#fcd34d' }
@@ -744,16 +764,16 @@ export function buildLocationFullReportHtml(
                 : 'Avaliação referência'
             }</span>
           </div>
-          <div class="kpi" style="background:#ecfdf5;border-color:#a7f3d0;">
-            <span class="kpi-label" style="color:#065f46;">Valor da Oferta / Lance Mín.</span>
-            <span class="kpi-val" style="color:#065f46;">${escapeHtml(
-              formatCurrencyBRL(offerInfo.offerPrice)
-            )}</span>
-            <span class="kpi-sub">${
-              offerInfo.pricePerM2Offer
-                ? `R$ ${offerInfo.pricePerM2Offer.toLocaleString('pt-BR')}/m²`
-                : 'Lance mínimo atual'
-            }</span>
+          <div class="kpi" style="background:${
+            phase?.activePhase === 'FIRST' ? '#e0f2fe' : '#ecfdf5'
+          };border-color:${phase?.activePhase === 'FIRST' ? '#7dd3fc' : '#a7f3d0'};">
+            <span class="kpi-label" style="color:${
+              phase?.activePhase === 'FIRST' ? '#075985' : '#065f46'
+            };">${escapeHtml(offerKpiTitle)}</span>
+            <span class="kpi-val" style="color:${
+              phase?.activePhase === 'FIRST' ? '#075985' : '#065f46'
+            };">${escapeHtml(formatCurrencyBRL(offerInfo.offerPrice))}</span>
+            <span class="kpi-sub">${escapeHtml(offerKpiSub)}</span>
           </div>
           <div class="kpi">
             <span class="kpi-label">Deságio Aparente / Real</span>
