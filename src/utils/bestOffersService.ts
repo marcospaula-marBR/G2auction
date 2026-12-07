@@ -1,3 +1,5 @@
+export type LiquidityTier = 'ALTA' | 'MEDIA' | 'BAIXA';
+
 export interface BestOfferCityEvaluation {
   cityKey: string;
   city: string;
@@ -5,7 +7,7 @@ export interface BestOfferCityEvaluation {
   activeCount: number;
   avgDiscountPct: number;
   liquidityScore: number;
-  liquidityRating: 'ALTA' | 'MEDIA' | 'BAIXA';
+  liquidityRating: LiquidityTier;
   reason: string;
 }
 
@@ -13,7 +15,7 @@ export interface BestOfferScoredProperty {
   [key: string]: any;
   _cityKey: string;
   _cityLiquidityScore: number;
-  _cityLiquidityRating: 'ALTA' | 'MEDIA' | 'BAIXA';
+  _cityLiquidityRating: LiquidityTier;
   _aiOfferScore: number;
   _aiOfferReason: string;
   _aiOfferRank?: number;
@@ -39,6 +41,7 @@ export async function fetchBestOffersIa(params: {
   discountMin?: number | null;
   financing?: boolean | null;
   excludedCities?: string[];
+  liquidityLevels?: LiquidityTier[];
   tenantId?: string;
 }): Promise<BestOffersResponse> {
   const resp = await fetch('/api/location-intelligence', {
@@ -64,13 +67,23 @@ export async function fetchBestOffersIa(params: {
 export function selectTopOffersByApprovedCities(
   candidates: BestOfferScoredProperty[],
   approvedCityKeys: Set<string>,
-  topN: number = 10
+  topN: number = 10,
+  allowedLiquidityLevels?: Set<LiquidityTier>
 ): BestOfferScoredProperty[] {
   if (!Array.isArray(candidates) || candidates.length === 0 || approvedCityKeys.size === 0) {
     return [];
   }
+  if (allowedLiquidityLevels && allowedLiquidityLevels.size === 0) {
+    return [];
+  }
 
-  const eligible = candidates.filter((c) => approvedCityKeys.has(c._cityKey));
+  const eligible = candidates.filter((c) => {
+    if (!approvedCityKeys.has(c._cityKey)) return false;
+    if (allowedLiquidityLevels && !allowedLiquidityLevels.has(c._cityLiquidityRating)) {
+      return false;
+    }
+    return true;
+  });
   if (eligible.length === 0) return [];
 
   const distinctApproved = new Set(eligible.map((c) => c._cityKey)).size;

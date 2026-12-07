@@ -95,6 +95,7 @@ import {
   selectTopOffersByApprovedCities,
   type BestOfferCityEvaluation,
   type BestOfferScoredProperty,
+  type LiquidityTier,
 } from '../utils/bestOffersService';
 
 function sortAndFilterFavoriteItems(
@@ -194,6 +195,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
   const [bestOffersSummary, setBestOffersSummary] = useState<string>('');
   const [bestOffersCities, setBestOffersCities] = useState<BestOfferCityEvaluation[]>([]);
   const [approvedOfferCityKeys, setApprovedOfferCityKeys] = useState<Set<string>>(new Set());
+  const [selectedLiquidityLevels, setSelectedLiquidityLevels] = useState<Set<LiquidityTier>>(
+    () => new Set<LiquidityTier>(['ALTA', 'MEDIA', 'BAIXA'])
+  );
   const [bestOffersCandidates, setBestOffersCandidates] = useState<BestOfferScoredProperty[]>([]);
   const [selectedForAiReport, setSelectedForAiReport] = useState<any[]>([]);
   const [isAiReportModalOpen, setIsAiReportModalOpen] = useState<boolean>(false);
@@ -549,13 +553,33 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     floorExactInput,
   ]);
 
-  const bestOffersTop10 = useMemo(
-    () => selectTopOffersByApprovedCities(bestOffersCandidates, approvedOfferCityKeys, 10),
-    [bestOffersCandidates, approvedOfferCityKeys]
+  const visibleBestOffersCities = useMemo(
+    () => bestOffersCities.filter((c) => selectedLiquidityLevels.has(c.liquidityRating)),
+    [bestOffersCities, selectedLiquidityLevels]
   );
 
+  const bestOffersTop10 = useMemo(
+    () =>
+      selectTopOffersByApprovedCities(
+        bestOffersCandidates,
+        approvedOfferCityKeys,
+        10,
+        selectedLiquidityLevels
+      ),
+    [bestOffersCandidates, approvedOfferCityKeys, selectedLiquidityLevels]
+  );
+
+  const toggleLiquidityLevel = (level: LiquidityTier) => {
+    setSelectedLiquidityLevels((prev) => {
+      const next = new Set(prev);
+      if (next.has(level)) next.delete(level);
+      else next.add(level);
+      return next;
+    });
+  };
+
   const handleRunBestOffers = useCallback(
-    async (opts?: { excludeUnchecked?: boolean }) => {
+    async (opts?: { excludeUnchecked?: boolean; overrideLevels?: LiquidityTier[] }) => {
       setOnlyFavorites(false);
       setIsBestOffersMode(true);
       setLoadingBestOffers(true);
@@ -566,6 +590,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
             .filter((c) => !approvedOfferCityKeys.has(c.cityKey))
             .map((c) => c.cityKey)
         : [];
+      const activeLevels = opts?.overrideLevels || Array.from(selectedLiquidityLevels);
 
       try {
         const res = await fetchBestOffersIa({
@@ -577,6 +602,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           discountMin: discountMin ?? null,
           financing,
           excludedCities,
+          liquidityLevels: activeLevels,
           tenantId: tenant.id,
         });
 
@@ -584,14 +610,14 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
         setBestOffersSummary(res.summary);
         setBestOffersCities(res.recommendedCities || []);
         setBestOffersCandidates(res.candidateProperties || []);
-        setApprovedOfferCityKeys(
-          new Set((res.recommendedCities || []).map((c) => c.cityKey))
-        );
+        const nextCityKeys = new Set((res.recommendedCities || []).map((c) => c.cityKey));
+        setApprovedOfferCityKeys(nextCityKeys);
 
         const initialTop10 = selectTopOffersByApprovedCities(
           res.candidateProperties || [],
-          new Set((res.recommendedCities || []).map((c) => c.cityKey)),
-          10
+          nextCityKeys,
+          10,
+          new Set(activeLevels)
         );
         if (onPropertiesLoaded && initialTop10.length > 0) {
           onPropertiesLoaded(
@@ -614,6 +640,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
       priceMinInput,
       propertyType,
       selectedBank,
+      selectedLiquidityLevels,
       selectedState,
       tenant.id,
     ]
@@ -1647,15 +1674,17 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {bestOffersCities.length > 0 &&
-                approvedOfferCityKeys.size < bestOffersCities.length && (
+                (approvedOfferCityKeys.size < visibleBestOffersCities.length ||
+                  selectedLiquidityLevels.size < 3) && (
                   <button
                     type="button"
-                    disabled={loadingBestOffers}
+                    disabled={loadingBestOffers || selectedLiquidityLevels.size === 0}
                     onClick={() => handleRunBestOffers({ excludeUnchecked: true })}
                     className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs inline-flex items-center gap-1.5 shadow-xs disabled:opacity-60"
+                    title="Consulta novamente o banco aplicando as faixas de liquidez e excluindo cidades desmarcadas"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loadingBestOffers ? 'animate-spin' : ''}`} />
-                    <span>Buscar novas cidades</span>
+                    <span>Recalcular na IA</span>
                   </button>
                 )}
               <button
@@ -1666,6 +1695,74 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 Voltar ao Catálogo Completo
               </button>
             </div>
+          </div>
+
+          {/* Múltipla Seleção de Liquidez (Alta / Média / Baixa) */}
+          <div className="bg-white/85 border border-emerald-200/80 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-black text-slate-700 uppercase tracking-wider text-[10px]">
+                Liquidez (múltipla seleção):
+              </span>
+              {(
+                [
+                  {
+                    id: 'ALTA' as LiquidityTier,
+                    label: 'Alta Liquidez',
+                    activeCls: 'bg-emerald-600 text-white border-emerald-600',
+                    idleCls: 'bg-emerald-50/70 text-emerald-900 border-emerald-200 hover:bg-emerald-100',
+                  },
+                  {
+                    id: 'MEDIA' as LiquidityTier,
+                    label: 'Média Liquidez',
+                    activeCls: 'bg-sky-600 text-white border-sky-600',
+                    idleCls: 'bg-sky-50/70 text-sky-900 border-sky-200 hover:bg-sky-100',
+                  },
+                  {
+                    id: 'BAIXA' as LiquidityTier,
+                    label: 'Baixa Liquidez',
+                    activeCls: 'bg-amber-600 text-white border-amber-600',
+                    idleCls: 'bg-amber-50/70 text-amber-900 border-amber-200 hover:bg-amber-100',
+                  },
+                ]
+              ).map((tier) => {
+                const isSelected = selectedLiquidityLevels.has(tier.id);
+                const tierCount = bestOffersCities.filter((c) => c.liquidityRating === tier.id).length;
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    onClick={() => toggleLiquidityLevel(tier.id)}
+                    className={`px-3 py-1.5 rounded-xl border font-black text-[11px] inline-flex items-center gap-1.5 transition-all ${
+                      isSelected ? `${tier.activeCls} shadow-2xs` : tier.idleCls
+                    }`}
+                  >
+                    <span
+                      className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
+                        isSelected
+                          ? 'bg-white/20 border-white/60 text-white'
+                          : 'bg-white border-current/30 text-transparent'
+                      }`}
+                    >
+                      <Check className="w-2.5 h-2.5" />
+                    </span>
+                    <span>{tier.label}</span>
+                    {bestOffersCities.length > 0 && (
+                      <span className="text-[10px] opacity-85">({tierCount})</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedLiquidityLevels.size === 0 ? (
+              <span className="text-[11px] font-bold text-amber-800">
+                Selecione ao menos 1 nível de liquidez.
+              </span>
+            ) : (
+              <span className="text-[10.5px] font-semibold text-slate-500">
+                Você pode marcar 1, 2 ou todas as faixas.
+              </span>
+            )}
           </div>
 
           {bestOffersError && (
@@ -1679,13 +1776,22 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-black text-slate-800 uppercase tracking-wider text-[10px]">
-                  Valide as cidades analisadas ({approvedOfferCityKeys.size}/{bestOffersCities.length} selecionadas):
+                  Valide as cidades nas faixas escolhidas (
+                  {
+                    visibleBestOffersCities.filter((c) => approvedOfferCityKeys.has(c.cityKey))
+                      .length
+                  }
+                  /{visibleBestOffersCities.length} selecionadas):
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() =>
-                      setApprovedOfferCityKeys(new Set(bestOffersCities.map((c) => c.cityKey)))
+                      setApprovedOfferCityKeys((prev) => {
+                        const next = new Set(prev);
+                        for (const c of visibleBestOffersCities) next.add(c.cityKey);
+                        return next;
+                      })
                     }
                     className="text-emerald-700 hover:text-emerald-900 font-black underline"
                   >
@@ -1693,7 +1799,13 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setApprovedOfferCityKeys(new Set())}
+                    onClick={() =>
+                      setApprovedOfferCityKeys((prev) => {
+                        const next = new Set(prev);
+                        for (const c of visibleBestOffersCities) next.delete(c.cityKey);
+                        return next;
+                      })
+                    }
                     className="text-slate-500 hover:text-slate-800 font-bold underline"
                   >
                     Desmarcar todas
@@ -1701,8 +1813,25 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                {bestOffersCities.map((c) => {
+              {visibleBestOffersCities.length === 0 ? (
+                <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-3.5 py-2.5 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Nenhuma cidade do lote atual pertence às faixas marcadas. Clique em{' '}
+                    <strong>Recalcular na IA</strong> para buscar novas cidades exclusivas dessa seleção!
+                  </span>
+                  {selectedLiquidityLevels.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRunBestOffers()}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px]"
+                    >
+                      Buscar cidades nessas faixas
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {visibleBestOffersCities.map((c) => {
                   const checked = approvedOfferCityKeys.has(c.cityKey);
                   const ratingCls =
                     c.liquidityRating === 'ALTA'
@@ -1752,8 +1881,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                   );
                 })}
               </div>
+              )}
 
-              {approvedOfferCityKeys.size === 0 && (
+              {visibleBestOffersCities.length > 0 && approvedOfferCityKeys.size === 0 && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-3 py-2 text-xs font-bold">
                   Marque pelo menos uma cidade acima para exibir os melhores imóveis correspondentes.
                 </div>

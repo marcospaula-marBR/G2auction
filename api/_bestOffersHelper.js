@@ -385,6 +385,12 @@ export async function handleBestOffers(req, res, body = {}) {
         stripAccentsLower(String(k))
       )
     );
+    const allowedTiers = new Set(
+      (Array.isArray(body?.liquidityLevels) ? body.liquidityLevels : [])
+        .map((lvl) => String(lvl || '').trim().toUpperCase())
+        .filter((lvl) => ['ALTA', 'MEDIA', 'BAIXA'].includes(lvl))
+    );
+    const hasCustomTierFilter = allowedTiers.size > 0 && allowedTiers.size < 3;
 
     const selectCols = [
       'id', 'source', 'source_property_id', 'title', 'description',
@@ -483,15 +489,31 @@ export async function handleBestOffers(req, res, body = {}) {
       if (activePrice > 0 && activePrice < acc.minPrice) acc.minPrice = activePrice;
     }
 
-    const cityList = Array.from(cityMap.values())
-      .map((c) => ({
+    const allAggregatedCities = Array.from(cityMap.values()).map((c) => {
+      const avgDiscountPct = c.activeCount > 0 ? c.discountSum / c.activeCount : 0;
+      const financableRatio = c.activeCount > 0 ? c.financableCount / c.activeCount : 0;
+      const det = deterministicCityLiquidityEval({
         ...c,
-        avgDiscountPct: c.activeCount > 0 ? c.discountSum / c.activeCount : 0,
-        financableRatio: c.activeCount > 0 ? c.financableCount / c.activeCount : 0,
-      }))
+        avgDiscountPct,
+        financableRatio,
+      });
+      return {
+        ...c,
+        avgDiscountPct,
+        financableRatio,
+        _detScore: det.liquidityScore,
+        _detRating: det.liquidityRating,
+      };
+    });
+
+    const filteredByPreTier = hasCustomTierFilter
+      ? allAggregatedCities.filter((c) => allowedTiers.has(c._detRating))
+      : allAggregatedCities;
+
+    const cityList = (filteredByPreTier.length > 0 ? filteredByPreTier : allAggregatedCities)
       .sort((a, b) => {
-        const aBase = deterministicCityLiquidityEval(a).liquidityScore + Math.min(20, a.activeCount);
-        const bBase = deterministicCityLiquidityEval(b).liquidityScore + Math.min(20, b.activeCount);
+        const aBase = a._detScore + Math.min(20, a.activeCount);
+        const bBase = b._detScore + Math.min(20, b.activeCount);
         return bBase - aBase;
       })
       .slice(0, 20);
@@ -506,7 +528,7 @@ export async function handleBestOffers(req, res, body = {}) {
       }
     }
 
-    const recommendedCities = cityList
+    const evaluatedCities = cityList
       .map((c) => {
         const det = deterministicCityLiquidityEval(c);
         const aiC =
@@ -539,6 +561,12 @@ export async function handleBestOffers(req, res, body = {}) {
         };
       })
       .sort((a, b) => b.liquidityScore - a.liquidityScore);
+
+    const matchingTierCities = hasCustomTierFilter
+      ? evaluatedCities.filter((c) => allowedTiers.has(c.liquidityRating))
+      : evaluatedCities;
+    const recommendedCities =
+      matchingTierCities.length > 0 ? matchingTierCities : evaluatedCities;
 
     const evalByCityKey = new Map(recommendedCities.map((c) => [c.cityKey, c]));
 
