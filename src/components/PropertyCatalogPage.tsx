@@ -90,6 +90,12 @@ import {
   type ShareLinkExpiryHours,
 } from '../utils/propertyShare';
 import { createShareToken, buildControlledShareUrl } from '../utils/shareTokensService';
+import {
+  fetchBestOffersIa,
+  selectTopOffersByApprovedCities,
+  type BestOfferCityEvaluation,
+  type BestOfferScoredProperty,
+} from '../utils/bestOffersService';
 
 function sortAndFilterFavoriteItems(
   items: any[],
@@ -181,6 +187,14 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
   const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
   const [favoritePropertiesData, setFavoritePropertiesData] = useState<any[]>([]);
   const [loadingFavorites, setLoadingFavorites] = useState<boolean>(false);
+  const [isBestOffersMode, setIsBestOffersMode] = useState<boolean>(false);
+  const [loadingBestOffers, setLoadingBestOffers] = useState<boolean>(false);
+  const [bestOffersError, setBestOffersError] = useState<string | null>(null);
+  const [bestOffersAiMode, setBestOffersAiMode] = useState<'GEMINI_LIVE' | 'DETERMINISTIC' | null>(null);
+  const [bestOffersSummary, setBestOffersSummary] = useState<string>('');
+  const [bestOffersCities, setBestOffersCities] = useState<BestOfferCityEvaluation[]>([]);
+  const [approvedOfferCityKeys, setApprovedOfferCityKeys] = useState<Set<string>>(new Set());
+  const [bestOffersCandidates, setBestOffersCandidates] = useState<BestOfferScoredProperty[]>([]);
   const [selectedForAiReport, setSelectedForAiReport] = useState<any[]>([]);
   const [isAiReportModalOpen, setIsAiReportModalOpen] = useState<boolean>(false);
   const [isCuratedReportOpen, setIsCuratedReportOpen] = useState<boolean>(false);
@@ -535,18 +549,108 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     floorExactInput,
   ]);
 
-  const displayedTotalCount = onlyFavorites ? sortedFilteredFavorites.length : totalCount;
-  const displayedTotalPages = onlyFavorites
+  const bestOffersTop10 = useMemo(
+    () => selectTopOffersByApprovedCities(bestOffersCandidates, approvedOfferCityKeys, 10),
+    [bestOffersCandidates, approvedOfferCityKeys]
+  );
+
+  const handleRunBestOffers = useCallback(
+    async (opts?: { excludeUnchecked?: boolean }) => {
+      setOnlyFavorites(false);
+      setIsBestOffersMode(true);
+      setLoadingBestOffers(true);
+      setBestOffersError(null);
+
+      const excludedCities = opts?.excludeUnchecked
+        ? bestOffersCities
+            .filter((c) => !approvedOfferCityKeys.has(c.cityKey))
+            .map((c) => c.cityKey)
+        : [];
+
+      try {
+        const res = await fetchBestOffersIa({
+          state: selectedState || undefined,
+          selectedBank,
+          propertyType,
+          priceMin: priceMinInput ? Number(priceMinInput) : null,
+          priceMax: priceMaxInput ? Number(priceMaxInput) : null,
+          discountMin: discountMin ?? null,
+          financing,
+          excludedCities,
+          tenantId: tenant.id,
+        });
+
+        setBestOffersAiMode(res.aiMode);
+        setBestOffersSummary(res.summary);
+        setBestOffersCities(res.recommendedCities || []);
+        setBestOffersCandidates(res.candidateProperties || []);
+        setApprovedOfferCityKeys(
+          new Set((res.recommendedCities || []).map((c) => c.cityKey))
+        );
+
+        const initialTop10 = selectTopOffersByApprovedCities(
+          res.candidateProperties || [],
+          new Set((res.recommendedCities || []).map((c) => c.cityKey)),
+          10
+        );
+        if (onPropertiesLoaded && initialTop10.length > 0) {
+          onPropertiesLoaded(
+            initialTop10.map((item: any, idx: number) => adaptCatalogItemToProperty(item, idx))
+          );
+        }
+      } catch (err: any) {
+        setBestOffersError(err?.message || 'Erro ao buscar melhores ofertas com IA.');
+      } finally {
+        setLoadingBestOffers(false);
+      }
+    },
+    [
+      approvedOfferCityKeys,
+      bestOffersCities,
+      discountMin,
+      financing,
+      onPropertiesLoaded,
+      priceMaxInput,
+      priceMinInput,
+      propertyType,
+      selectedBank,
+      selectedState,
+      tenant.id,
+    ]
+  );
+
+  const toggleApprovedOfferCity = (cityKey: string) => {
+    setApprovedOfferCityKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(cityKey)) next.delete(cityKey);
+      else next.add(cityKey);
+      return next;
+    });
+  };
+
+  const displayedTotalCount = isBestOffersMode
+    ? bestOffersTop10.length
+    : onlyFavorites
+    ? sortedFilteredFavorites.length
+    : totalCount;
+  const displayedTotalPages = isBestOffersMode
+    ? 1
+    : onlyFavorites
     ? Math.max(1, Math.ceil(sortedFilteredFavorites.length / pageSize))
     : totalPages;
   const displayedProperties = useMemo(() => {
+    if (isBestOffersMode) return bestOffersTop10;
     if (!onlyFavorites) return properties;
     const safePage = Math.min(page, displayedTotalPages);
     const start = (safePage - 1) * pageSize;
     return sortedFilteredFavorites.slice(start, start + pageSize);
-  }, [onlyFavorites, properties, sortedFilteredFavorites, page, pageSize, displayedTotalPages]);
+  }, [isBestOffersMode, bestOffersTop10, onlyFavorites, properties, sortedFilteredFavorites, page, pageSize, displayedTotalPages]);
 
-  const effectiveLoading = onlyFavorites ? loadingFavorites : loading;
+  const effectiveLoading = isBestOffersMode
+    ? loadingBestOffers
+    : onlyFavorites
+    ? loadingFavorites
+    : loading;
 
   const adaptedPropertiesForMap = useMemo(
     () => displayedProperties.map((item, idx) => adaptCatalogItemToProperty(item, idx)),
@@ -1025,18 +1129,39 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
             {isAdvancedFiltersOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
 
-          {/* BUSCAR */}
-          <button
-            onClick={() => executeSearch(1)}
-            disabled={loading}
-            className="w-full text-white font-black text-xs px-4 py-2.5 rounded-xl shadow-sm flex items-center justify-center space-x-1.5 transition-all active:scale-95 disabled:opacity-50"
-            style={{
-              background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
-            }}
-          >
-            <Search className="w-3.5 h-3.5" />
-            <span>Buscar</span>
-          </button>
+          {/* BUSCAR + MELHORES OFERTAS IA */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleRunBestOffers()}
+              disabled={loadingBestOffers}
+              className={`flex-1 font-black text-xs px-3 py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-50 ${
+                isBestOffersMode
+                  ? 'bg-emerald-600 text-white ring-2 ring-emerald-200'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300'
+              }`}
+              title="IA analisa liquidez das cidades e seleciona os 10 melhores imóveis para você validar"
+            >
+              <Sparkles className={`w-3.5 h-3.5 shrink-0 ${loadingBestOffers ? 'animate-spin' : ''}`} />
+              <span className="truncate">Melhores Ofertas</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsBestOffersMode(false);
+                executeSearch(1);
+              }}
+              disabled={loading}
+              className="text-white font-black text-xs px-3.5 py-2.5 rounded-xl shadow-sm flex items-center justify-center space-x-1.5 transition-all active:scale-95 disabled:opacity-50 shrink-0"
+              style={{
+                background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
+              }}
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Buscar</span>
+            </button>
+          </div>
         </div>
 
         {/* Localização Fina: Bairro, Rua / Logradouro e Condomínio / Edifício */}
@@ -1495,6 +1620,148 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
         </div>
       </div>
 
+      {/* PAINEL DE VALIDAÇÃO DE CIDADES — MELHORES OFERTAS IA (TOP 10) */}
+      {isBestOffersMode && (
+        <div className="bg-gradient-to-br from-emerald-50 via-white to-sky-50 border border-emerald-200 rounded-3xl p-4 sm:p-5 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 bg-emerald-600 text-white text-[11px] font-black px-3 py-1 rounded-full">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Top {bestOffersTop10.length} Melhores Ofertas IA</span>
+                </span>
+                {bestOffersAiMode && (
+                  <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-900">
+                    {bestOffersAiMode === 'GEMINI_LIVE'
+                      ? 'Análise IA de Liquidez (Gemini)'
+                      : 'Motor de Liquidez & Deságio'}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-700 leading-relaxed max-w-3xl">
+                {bestOffersSummary ||
+                  'A IA analisou a liquidez das cidades e selecionou os 10 melhores imóveis abaixo. Desmarque qualquer cidade que não tenha interesse para atualizar a lista instantaneamente:'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {bestOffersCities.length > 0 &&
+                approvedOfferCityKeys.size < bestOffersCities.length && (
+                  <button
+                    type="button"
+                    disabled={loadingBestOffers}
+                    onClick={() => handleRunBestOffers({ excludeUnchecked: true })}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs inline-flex items-center gap-1.5 shadow-xs disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingBestOffers ? 'animate-spin' : ''}`} />
+                    <span>Buscar novas cidades</span>
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={() => setIsBestOffersMode(false)}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs"
+              >
+                Voltar ao Catálogo Completo
+              </button>
+            </div>
+          </div>
+
+          {bestOffersError && (
+            <div className="bg-red-50 border border-red-200 text-red-900 rounded-2xl p-3 text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{bestOffersError}</span>
+            </div>
+          )}
+
+          {!loadingBestOffers && bestOffersCities.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-black text-slate-800 uppercase tracking-wider text-[10px]">
+                  Valide as cidades analisadas ({approvedOfferCityKeys.size}/{bestOffersCities.length} selecionadas):
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setApprovedOfferCityKeys(new Set(bestOffersCities.map((c) => c.cityKey)))
+                    }
+                    className="text-emerald-700 hover:text-emerald-900 font-black underline"
+                  >
+                    Marcar todas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setApprovedOfferCityKeys(new Set())}
+                    className="text-slate-500 hover:text-slate-800 font-bold underline"
+                  >
+                    Desmarcar todas
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {bestOffersCities.map((c) => {
+                  const checked = approvedOfferCityKeys.has(c.cityKey);
+                  const ratingCls =
+                    c.liquidityRating === 'ALTA'
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : c.liquidityRating === 'MEDIA'
+                      ? 'bg-sky-100 text-sky-800 border-sky-200'
+                      : 'bg-amber-100 text-amber-800 border-amber-200';
+                  return (
+                    <button
+                      key={c.cityKey}
+                      type="button"
+                      onClick={() => toggleApprovedOfferCity(c.cityKey)}
+                      className={`p-2.5 rounded-2xl border text-left transition-all flex items-start gap-2 ${
+                        checked
+                          ? 'bg-white border-emerald-400 ring-2 ring-emerald-100 shadow-2xs'
+                          : 'bg-slate-100/70 border-slate-200 opacity-60 hover:opacity-90'
+                      }`}
+                    >
+                      <div
+                        className={`w-4 h-4 rounded-md mt-0.5 shrink-0 flex items-center justify-center border ${
+                          checked
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-white border-slate-300'
+                        }`}
+                      >
+                        {checked && <Check className="w-3 h-3" />}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-black text-slate-900 text-xs truncate">
+                            {c.city}/{c.state}
+                          </span>
+                          <span
+                            className={`text-[9px] font-black px-1.5 py-0.5 rounded-full border shrink-0 ${ratingCls}`}
+                          >
+                            {c.liquidityRating} · {c.liquidityScore}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-600 line-clamp-2 leading-snug">
+                          {c.reason}
+                        </p>
+                        <span className="text-[9.5px] font-bold text-slate-500 block">
+                          {c.activeCount} oferta(s) · -{c.avgDiscountPct}% médio
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {approvedOfferCityKeys.size === 0 && (
+                <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-3 py-2 text-xs font-bold">
+                  Marque pelo menos uma cidade acima para exibir os melhores imóveis correspondentes.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* MAPA INTEGRADO (QUANDO MODO FOR MAP OU SPLIT) */}
       {tenant.features.map && (viewMode === 'map' || viewMode === 'split') && !effectiveLoading && adaptedPropertiesForMap.length > 0 && (
         <PropertyMap
@@ -1837,6 +2104,23 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
 
                     return (
                       <div className="p-5 space-y-4">
+                        {isBestOffersMode && prop._aiOfferRank && (
+                          <div className="bg-gradient-to-r from-emerald-50 to-amber-50 border border-emerald-200 rounded-xl px-3 py-2 flex flex-col gap-0.5 text-[11px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-black text-emerald-900">
+                                🏆 #{prop._aiOfferRank} Melhor Oferta IA · Score {prop._aiOfferScore}/100
+                              </span>
+                              <span className="text-[9.5px] font-black px-2 py-0.5 rounded-full bg-emerald-600 text-white">
+                                Liquidez {prop._cityLiquidityRating}
+                              </span>
+                            </div>
+                            {prop._aiOfferReason && (
+                              <span className="text-[10px] text-slate-700 font-semibold">
+                                {prop._aiOfferReason}
+                              </span>
+                            )}
+                          </div>
+                        )}
                         {/* Cabeçalho do Card - Padronizado igual ao 1º Card */}
                         <div>
                           <div className="flex items-center space-x-2 text-[11px] font-black uppercase tracking-wider mb-1">

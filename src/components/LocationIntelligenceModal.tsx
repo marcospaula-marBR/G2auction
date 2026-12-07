@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   X,
   Sparkles,
@@ -33,6 +33,7 @@ import {
   shareLocationFullReportPdfOnWhatsApp,
 } from '../utils/locationFullReportPdf';
 import { buildPropertyPortalLinks } from '../utils/portalLinksHelper';
+import { getAuctionValues } from '../utils/propertyAuctionHelper';
 
 export interface LocationAiDossier {
   generatedAt: string;
@@ -76,6 +77,9 @@ export interface LocationAiDossier {
     areaM2?: number | null;
     offerPrice?: number | null;
     offerPerM2?: number | null;
+    activePhase?: 'FIRST' | 'SECOND' | 'SINGLE' | 'DIRECT' | string;
+    activePhaseLabel?: string;
+    secondPhasePrice?: number | null;
     bankAppraisal?: number | null;
     bankAppraisalPerM2?: number | null;
     estimatedMarketValue?: number | null;
@@ -335,6 +339,34 @@ export const LocationIntelligencePanel: React.FC<{
   const mapsHref = dossier?.officialLinks?.mapsUrl || null;
   const portalLinks = property ? buildPropertyPortalLinks(property) : null;
 
+  const liveOffer = useMemo(() => {
+    const mv = dossier?.marketValuation || null;
+    const av = getAuctionValues(property || {});
+    const effOffer =
+      av.activeMinimumPrice > 0
+        ? av.activeMinimumPrice
+        : mv?.offerPrice ?? null;
+    const effArea =
+      mv?.areaM2 ||
+      Number(property?.private_area || property?.total_area || property?.land_area || property?.area || 0) ||
+      null;
+    const effOfferPerM2 =
+      effArea && effArea > 0 && effOffer ? Math.round(effOffer / effArea) : mv?.offerPerM2 ?? null;
+    const effDiscountVsMarket =
+      mv?.estimatedMarketValue && effOffer && mv.estimatedMarketValue > 0
+        ? Math.round(((mv.estimatedMarketValue - effOffer) / mv.estimatedMarketValue) * 100)
+        : mv?.realDiscountVsMarketPct ?? null;
+
+    return {
+      activePhase: av.activePhase,
+      activePhaseLabel: av.activePhaseLabel,
+      secondAuctionValue: av.secondAuctionValue,
+      offerPrice: effOffer,
+      offerPerM2: effOfferPerM2,
+      realDiscountVsMarketPct: effDiscountVsMarket,
+    };
+  }, [property, dossier]);
+
   return (
     <div className="space-y-4 text-xs">
       {/* Barra de Ação */}
@@ -577,20 +609,47 @@ export const LocationIntelligencePanel: React.FC<{
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
-                  <span className="text-[9px] font-bold uppercase text-slate-500 block">
-                    Oferta / Lance Atual
+                <div
+                  className={`rounded-xl p-2.5 border ${
+                    liveOffer.activePhase === 'FIRST'
+                      ? 'bg-sky-50/80 border-sky-200'
+                      : 'bg-slate-50 border-slate-200/80'
+                  }`}
+                >
+                  <span
+                    className={`text-[9px] font-bold uppercase block ${
+                      liveOffer.activePhase === 'FIRST' ? 'text-sky-800' : 'text-slate-500'
+                    }`}
+                  >
+                    {liveOffer.activePhase === 'FIRST'
+                      ? 'Lance Atual · 1ª Fase'
+                      : liveOffer.activePhase === 'SECOND'
+                      ? 'Lance Atual · 2ª Fase'
+                      : liveOffer.activePhase === 'SINGLE'
+                      ? 'Lance Atual · Leilão'
+                      : 'Oferta / Venda Direta'}
                   </span>
-                  <span className="font-black text-slate-900 text-sm block">
-                    {formatBrlWhole(dossier.marketValuation.offerPrice)}
+                  <span
+                    className={`font-black text-sm block ${
+                      liveOffer.activePhase === 'FIRST' ? 'text-sky-900' : 'text-slate-900'
+                    }`}
+                  >
+                    {formatBrlWhole(liveOffer.offerPrice)}
                   </span>
-                  <span className="text-[10px] font-bold text-slate-600">
-                    {dossier.marketValuation.offerPerM2
-                      ? `${formatBrlWhole(dossier.marketValuation.offerPerM2)}/m²`
+                  <span className="text-[10px] font-bold text-slate-600 block">
+                    {liveOffer.offerPerM2
+                      ? `${formatBrlWhole(liveOffer.offerPerM2)}/m²`
                       : dossier.marketValuation.areaM2
                       ? `${dossier.marketValuation.areaM2} m²`
                       : 'm² N/I'}
                   </span>
+                  {liveOffer.activePhase === 'FIRST' &&
+                    liveOffer.secondAuctionValue &&
+                    liveOffer.secondAuctionValue !== liveOffer.offerPrice && (
+                      <span className="text-[9.5px] font-bold text-emerald-700 block mt-0.5">
+                        2ª Fase: {formatBrlWhole(liveOffer.secondAuctionValue)}
+                      </span>
+                    )}
                 </div>
 
                 <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
@@ -632,8 +691,10 @@ export const LocationIntelligencePanel: React.FC<{
                     Deságio Real Est. vs Mercado
                   </span>
                   <span className="font-black text-orange-950 text-sm block">
-                    {typeof dossier.marketValuation.realDiscountVsMarketPct === 'number'
-                      ? `${dossier.marketValuation.realDiscountVsMarketPct}% OFF`
+                    {typeof liveOffer.realDiscountVsMarketPct === 'number'
+                      ? liveOffer.realDiscountVsMarketPct < 0
+                        ? `+${Math.abs(liveOffer.realDiscountVsMarketPct)}% acima mercado`
+                        : `${liveOffer.realDiscountVsMarketPct}% OFF`
                       : 'N/I'}
                   </span>
                   <span className="text-[10px] font-bold text-orange-900">

@@ -25,6 +25,9 @@ import { checkAndConsumeTenantAiCredit } from './_tenantQuota.js';
 import { handleGeocodeProperties } from './_geocodeHelper.js';
 import { handleImageProxy } from './_imageProxyHelper.js';
 import { handleShareTokens } from './_shareTokensHelper.js';
+import { handleBestOffers, resolveActiveAuctionOffer } from './_bestOffersHelper.js';
+
+export { resolveActiveAuctionOffer };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IBGE_UF_CACHE = new Map();
@@ -158,14 +161,9 @@ export function normalizePropertyInput(rawProp) {
     }
   }
 
-  const offerPriceRaw = Number(
-    rawProp?.secondAuctionPrice || rawProp?.current_minimum_value || rawProp?.sale_value || 0
-  );
-  const offerPrice = Number.isFinite(offerPriceRaw) && offerPriceRaw > 0 ? offerPriceRaw : null;
-
-  const bankAppraisalRaw = Number(rawProp?.appraisalValue || rawProp?.appraisal_value || 0);
-  const bankAppraisal =
-    Number.isFinite(bankAppraisalRaw) && bankAppraisalRaw > 0 ? bankAppraisalRaw : null;
+  const activeOffer = resolveActiveAuctionOffer(rawProp);
+  const offerPrice = activeOffer.offerPrice;
+  const bankAppraisal = activeOffer.bankAppraisal;
 
   const offerPerM2 =
     areaM2 && areaM2 > 0 && offerPrice ? Math.round(offerPrice / areaM2) : null;
@@ -285,6 +283,9 @@ export function normalizePropertyInput(rawProp) {
     condominium,
     areaM2,
     offerPrice,
+    activePhase: activeOffer.activePhase,
+    activePhaseLabel: activeOffer.activePhaseLabel,
+    secondPhasePrice: activeOffer.secondPhasePrice,
     bankAppraisal,
     offerPerM2,
     bankAppraisalPerM2,
@@ -603,6 +604,9 @@ export function computeMarketValuationSummary({ info, internalStats, aiMarketVal
     areaM2,
     offerPrice: info.offerPrice,
     offerPerM2: info.offerPerM2,
+    activePhase: info.activePhase,
+    activePhaseLabel: info.activePhaseLabel,
+    secondPhasePrice: info.secondPhasePrice,
     bankAppraisal: info.bankAppraisal,
     bankAppraisalPerM2: info.bankAppraisalPerM2,
     estimatedMarketValue,
@@ -1054,6 +1058,14 @@ export default async function handler(req, res) {
       return handleGeocodeProperties(req, res, body);
     }
 
+    const isBestOffersAction =
+      body?.action === 'best-offers' ||
+      req.query?.action === 'best-offers' ||
+      (typeof req.url === 'string' && req.url.includes('action=best-offers'));
+    if (isBestOffersAction) {
+      return handleBestOffers(req, res, body);
+    }
+
     const rawProp = body?.property;
     if (!rawProp || typeof rawProp !== 'object') {
       return res.status(400).json({ ok: false, error: 'Informe o objeto property para análise do local.' });
@@ -1088,10 +1100,31 @@ export default async function handler(req, res) {
             cached.marketValuation &&
             cached.floorInfo !== undefined
           ) {
+            const cachedMv = cached.marketValuation || {};
+            const liveOfferPrice = info.offerPrice || cachedMv.offerPrice || null;
+            const liveArea = cachedMv.areaM2 || info.areaM2 || null;
+            const liveOfferPerM2 =
+              liveArea && liveArea > 0 && liveOfferPrice
+                ? Math.round(liveOfferPrice / liveArea)
+                : info.offerPerM2 || cachedMv.offerPerM2 || null;
+            const liveRealDiscount =
+              cachedMv.estimatedMarketValue && liveOfferPrice && cachedMv.estimatedMarketValue > 0
+                ? Math.round(((cachedMv.estimatedMarketValue - liveOfferPrice) / cachedMv.estimatedMarketValue) * 100)
+                : cachedMv.realDiscountVsMarketPct ?? null;
+
             const sanitizedCached = {
               ...cached,
               hasAiRiskAudit: true,
               officialLinks: cached.officialLinks || buildOfficialLinks(info, cached.ibge),
+              marketValuation: {
+                ...cachedMv,
+                offerPrice: liveOfferPrice,
+                offerPerM2: liveOfferPerM2,
+                activePhase: info.activePhase,
+                activePhaseLabel: info.activePhaseLabel,
+                secondPhasePrice: info.secondPhasePrice,
+                realDiscountVsMarketPct: liveRealDiscount,
+              },
             };
             delete sanitizedCached.quickAuditLinks;
             return res.status(200).json({
