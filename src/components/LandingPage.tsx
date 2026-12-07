@@ -67,7 +67,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     if (tenant.billingCtaUrl && /^https?:\/\//i.test(tenant.billingCtaUrl.trim())) {
       return tenant.billingCtaUrl.trim();
     }
-    const email = (tenant.supportEmail || 'comercial@arremateos.com.br').trim();
+    const email = (tenant.supportEmail || 'comercial@g2auction.com.br').trim();
     const subject = encodeURIComponent(
       `Assinatura ${plan.label} (${billingCycle === 'annual' ? 'Anual' : 'Mensal'} - R$ ${monthlyEquivalent}/mês) - ${tenant.brandName}`
     );

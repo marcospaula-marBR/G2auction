@@ -38,7 +38,7 @@ export const LegalDocsModal: React.FC<LegalDocsModalProps> = ({
 
   const docs = buildLegalDocuments(tenant.brandName, tenant.supportEmail);
   const currentDoc = docs[activeTab] || docs.terms;
-  const supportEmail = (tenant.supportEmail || 'suporte@arremateos.com.br').trim();
+  const supportEmail = (tenant.supportEmail || 'suporte@g2auction.com.br').trim();
 
   const lgpdMailHref = `mailto:${supportEmail}?subject=${encodeURIComponent(
     `Solicitação LGPD (Acesso / Portabilidade / Exclusão) - ${tenant.brandName}`

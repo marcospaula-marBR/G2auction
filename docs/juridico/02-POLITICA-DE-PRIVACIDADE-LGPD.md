@@ -8,7 +8,7 @@
 ## 1. CONTROLADOR E ENCARREGADO (DPO)
 
 - **Controladora (para assinantes diretos da Plataforma e dados operacionais do SaaS):** `[PREENCHER PELO JURÍDICO: Razão Social Completa]`, CNPJ nº `[PREENCHER: XX.XXX.XXX/0001-XX]`, endereço `[PREENCHER: Endereço Completo]`.
-- **Canal Oficial do Encarregado pelo Tratamento de Dados (DPO):** `[PREENCHER: dpo@arremateos.com.br ou e-mail jurídico designado]`.
+- **Canal Oficial do Encarregado pelo Tratamento de Dados (DPO):** `[PREENCHER: dpo@g2auction.com.br ou e-mail jurídico designado]`.
 - **Nota sobre Ambiente White-Label (B2B2C):** Quando o USUÁRIO final acessa a Plataforma por meio de link, subdomínio ou domínio próprio de um **Licenciado White-Label** (consultoria, imobiliária ou escola de leilões), esse **Licenciado atua como Controlador** dos dados de seus clientes/alunos, figurando a Plataforma como **Operadora** técnica nos termos do **Anexo DPA**.
 
 ---
@@ -57,7 +57,7 @@ Para operar em nuvem com alta disponibilidade, os dados estritamente necessário
 - Portabilidade ou eliminação de dados pessoais tratados com base em consentimento, ressalvadas as hipóteses legais de guarda obrigatória;
 - Revogação de consentimento e revisão de bloqueios de acesso em seu ambiente.
 
-5.2. **Como Solicitar:** Pelo botão **"Exercer Direitos LGPD"** dentro da Plataforma ou via e-mail oficial para `[PREENCHER: dpo@arremateos.com.br]`. Caso o titular seja cliente de uma empresa White-Label, a Plataforma encaminhará/coordenará a solicitação com o respectivo Licenciado Controlador.
+5.2. **Como Solicitar:** Pelo botão **"Exercer Direitos LGPD"** dentro da Plataforma ou via e-mail oficial para `[PREENCHER: dpo@g2auction.com.br]`. Caso o titular seja cliente de uma empresa White-Label, a Plataforma encaminhará/coordenará a solicitação com o respectivo Licenciado Controlador.
 
 5.3. **Prazos de Retenção:** Dados cadastrais e operacionais permanecem ativos enquanto durar a conta/assinatura. Após encerramento ou solicitação de exclusão, logs fiscais e registros de segurança/aceite legal poderão ser mantidos pelo prazo prescricional ou legal aplicável (até 5 anos para registros fiscais/contratuais e 6 meses nos termos do Marco Civil da Internet, Art. 15).
 

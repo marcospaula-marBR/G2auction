@@ -227,7 +227,7 @@ def is_email_configured() -> bool:
 
 def build_matches_html(
     matches: list[dict[str, Any]],
-    brand_name: str = "ArremateOS",
+    brand_name: str = "G2 Auction",
 ) -> tuple[str, str]:
     items = []
     for m in matches[:8]:
@@ -261,8 +261,8 @@ def build_matches_html(
             f"</li>"
         )
     items_html = "".join(items)
-    safe_brand = html_lib.escape(brand_name or "ArremateOS")
-    subject = f"[{brand_name or 'ArremateOS'}] Radar IA: {len(matches)} novas oportunidades para o seu perfil"
+    safe_brand = html_lib.escape(brand_name or "G2 Auction")
+    subject = f"[{brand_name or 'G2 Auction'}] Radar IA: {len(matches)} novas oportunidades para o seu perfil"
     html = f"<h2>{safe_brand} • Radar IA — Novas Oportunidades Compatíveis</h2><ul>{items_html}</ul>"
     return subject, html
 
@@ -272,7 +272,7 @@ def send_smtp_email(
     subject: str,
     html: str,
     text_fallback: str = "",
-    brand_name: str = "ArremateOS",
+    brand_name: str = "G2 Auction",
     reply_to: str = "",
 ) -> tuple[bool, str]:
     smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
@@ -280,7 +280,7 @@ def send_smtp_email(
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_pass = "".join(os.getenv("SMTP_PASS", "").split())
     from_email = os.getenv("SMTP_FROM_EMAIL", smtp_user).strip() or smtp_user
-    clean_brand = (brand_name or "").strip() or "ArremateOS"
+    clean_brand = (brand_name or "").strip() or "G2 Auction"
     from_name = f"{clean_brand} • Radar IA"
 
     if not smtp_user or not smtp_pass or not to_email:
@@ -327,13 +327,13 @@ def send_smtp_email(
 def send_resend_email(
     to_email: str,
     matches: list[dict[str, Any]],
-    brand_name: str = "ArremateOS",
+    brand_name: str = "G2 Auction",
     reply_to: str = "",
 ) -> bool:
     api_key = os.getenv("RESEND_API_KEY", "").strip()
     base_from = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev").strip()
     sender_addr = base_from.split("<")[-1].rstrip(">").strip() if "<" in base_from else base_from
-    clean_brand = (brand_name or "").strip() or "ArremateOS"
+    clean_brand = (brand_name or "").strip() or "G2 Auction"
     from_email = f"{clean_brand} - Radar IA <{sender_addr}>"
     if not api_key or not to_email:
         return False
@@ -367,10 +367,10 @@ def send_resend_email(
 def send_alert_email(
     to_email: str,
     matches: list[dict[str, Any]],
-    brand_name: str = "ArremateOS",
+    brand_name: str = "G2 Auction",
     reply_to: str = "",
 ) -> bool:
-    clean_brand = (brand_name or "").strip() or "ArremateOS"
+    clean_brand = (brand_name or "").strip() or "G2 Auction"
     if os.getenv("SMTP_USER", "").strip() and os.getenv("SMTP_PASS", "").strip():
         subject, html = build_matches_html(matches, brand_name=clean_brand)
         plain_lines = []
@@ -408,7 +408,7 @@ def run_radar_matcher(dry_run: bool = False) -> dict[str, int]:
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute("""
             SELECT p.*,
-                   COALESCE(NULLIF(trim(t.brand_name), ''), 'ArremateOS') AS tenant_brand_name,
+                   COALESCE(NULLIF(trim(t.brand_name), ''), 'G2 Auction') AS tenant_brand_name,
                    COALESCE(trim(t.support_email), '') AS tenant_support_email
             FROM public.user_alert_profiles p
             LEFT JOIN public.tenants t ON t.id = p.tenant_id
@@ -509,7 +509,7 @@ def run_radar_matcher(dry_run: bool = False) -> dict[str, int]:
                     if send_alert_email(
                         u_row["email"],
                         top_matches,
-                        brand_name=prof.get("tenant_brand_name") or "ArremateOS",
+                        brand_name=prof.get("tenant_brand_name") or "G2 Auction",
                         reply_to=prof.get("tenant_support_email") or "",
                     ):
                         dispatched_channels.append("EMAIL")

@@ -7,7 +7,7 @@
 
 ## 1. IDENTIFICAÇÃO DAS PARTES
 
-1.1. Estes Termos e Condições Gerais de Uso ("Termos") regulam o acesso e a utilização da plataforma tecnológica **ArremateOS / G2 Auction** ("Plataforma"), disponibilizada sob o modelo *Software as a Service* (**SaaS**) e licenciamento **White-Label B2B2C** por:
+1.1. Estes Termos e Condições Gerais de Uso ("Termos") regulam o acesso e a utilização da plataforma tecnológica **G2 Auction** ("Plataforma"), disponibilizada sob o modelo *Software as a Service* (**SaaS**) e licenciamento **White-Label B2B2C** por:
 - **FORNECEDORA / LICENCIANTE:** `[PREENCHER PELO JURÍDICO: Razão Social Completa]`, pessoa jurídica de direito privado inscrita no CNPJ/MF sob o nº `[PREENCHER: XX.XXX.XXX/0001-XX]`, com sede em `[PREENCHER: Endereço Completo, Cidade/UF, CEP]`, doravante denominada simplesmente **PLATAFORMA**.
 - **USUÁRIO / CONTRATANTE:** pessoa física capaz (maior de 18 anos) ou pessoa jurídica que acessa o catálogo gratuito/demonstrativo, cria conta de Investidor ou Parceiro, ou contrata um dos planos comerciais (**Starter**, **Pro** ou **Enterprise**), doravante denominado **USUÁRIO** ou **LICENCIADO** (quando contratante White-Label).
 

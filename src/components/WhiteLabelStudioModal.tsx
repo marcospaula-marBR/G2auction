@@ -435,7 +435,7 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
                   <Sparkles className="w-4 h-4 text-sky-600" /> Modo de Apresentação Comercial
                 </h3>
                 <p className="text-slate-500 text-[11px] mt-0.5">
-                  Alterne instantaneamente entre ArremateOS (neutro) e G2 AUCTION, ou gere links com expiração controlada.
+                  Alterne instantaneamente entre G2 Auction (Padrão White-Label) e G2 AUCTION (Clássico), ou gere links com expiração controlada.
                 </p>
               </div>
               <button
@@ -459,11 +459,11 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-black text-slate-900 text-xs">Marca Padrão White-Label (ArremateOS)</span>
+                  <span className="font-black text-slate-900 text-xs">Marca Padrão White-Label (G2 Auction)</span>
                   <Eye className="w-4 h-4 text-sky-600" />
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Identidade neutra própria da plataforma com logotipo ArremateOS, pronta para comercialização B2B.
+                  Identidade oficial padrão da plataforma G2 Auction, pronta para demonstração e licenciamento B2B.
                 </p>
               </button>
 

@@ -18,7 +18,7 @@ function resolveBillingContactHref(billingCtaUrl?: string | null, supportEmail?:
   if (billingCtaUrl && /^https?:\/\//i.test(billingCtaUrl.trim())) {
     return billingCtaUrl.trim();
   }
-  const email = (supportEmail || 'suporte@arremateos.com.br').trim();
+  const email = (supportEmail || 'suporte@g2auction.com.br').trim();
   const subject = encodeURIComponent(`Ativação / Regularização de Assinatura - ${brandName || 'Plataforma'}`);
   return `mailto:${email}?subject=${subject}`;
 }

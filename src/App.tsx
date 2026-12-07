@@ -53,7 +53,7 @@ import {
 import { validateShareToken, type ShareTokenValidationResult } from './utils/shareTokensService';
 import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles, Lock, Clock } from 'lucide-react';
 
-const APP_VERSION = 'v3.39.0';
+const APP_VERSION = 'v3.39.1';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
@@ -490,7 +490,7 @@ function AppContent() {
             </p>
             <p className="text-xs text-slate-500">
               Entre em contato com o suporte responsável pelo e-mail{' '}
-              <strong>{tenant.supportEmail || 'suporte@arremateos.com.br'}</strong> para reativar seu acesso.
+              <strong>{tenant.supportEmail || 'suporte@g2auction.com.br'}</strong> para reativar seu acesso.
             </p>
             <div className="flex flex-col sm:flex-row gap-2 pt-2">
               <button

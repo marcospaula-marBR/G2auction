@@ -22,7 +22,7 @@ export default async function handler(req, res) {
   let logoUrl = '/logo/logo.jpeg';
 
   if (tenantParam === 'whitelabel') {
-    brandName = 'Auction OS';
+    brandName = 'G2 Auction';
     tagline = 'Inteligência em Leilões Imobiliários';
     primaryColor = '#0f172a';
     showLogo = false;

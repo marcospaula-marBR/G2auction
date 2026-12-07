@@ -7,7 +7,7 @@ Este roteiro foi preparado para agilizar a revisão do seu advogado sobre os 4 d
 ## 1. Pontos que dependem de preenchimento societário (`[PREENCHER]`)
 Busque por `[PREENCHER` nos arquivos `01` a `03` e insira os dados finais da empresa operadora:
 - [ ] **Razão Social completa, CNPJ/MF e Endereço da Sede** (`01-TERMOS-DE-USO.md` e `02-POLITICA-DE-PRIVACIDADE-LGPD.md`).
-- [ ] **E-mail oficial do Encarregado (DPO)** para requisições LGPD (`02-POLITICA-DE-PRIVACIDADE-LGPD.md` — ex: `dpo@arremateos.com.br` e `support_email` padrão no banco).
+- [ ] **E-mail oficial do Encarregado (DPO)** para requisições LGPD (`02-POLITICA-DE-PRIVACIDADE-LGPD.md` — ex: `dpo@g2auction.com.br` e `support_email` padrão no banco).
 - [ ] **Foro de eleição (Comarca/UF)** (`01-TERMOS-DE-USO.md`).
 - [ ] **Política de reembolso/cancelamento para planos anuais e contratos B2B White-Label** (`01-TERMOS-DE-USO.md`, cláusula 4.2/4.3).
 - [ ] **Teto contratual de indenização** (ex: soma dos últimos 3 ou 12 meses pagos) (`01-TERMOS-DE-USO.md`, cláusula 7.3).

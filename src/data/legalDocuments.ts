@@ -17,11 +17,11 @@ export interface LegalDocumentContent {
 }
 
 export function buildLegalDocuments(
-  brandName: string = 'ArremateOS',
-  supportEmail: string = 'suporte@arremateos.com.br'
+  brandName: string = 'G2 Auction',
+  supportEmail: string = 'suporte@g2auction.com.br'
 ): Record<LegalDocTab, LegalDocumentContent> {
-  const brand = brandName.trim() || 'ArremateOS';
-  const email = supportEmail.trim() || 'suporte@arremateos.com.br';
+  const brand = brandName.trim() || 'G2 Auction';
+  const email = supportEmail.trim() || 'suporte@g2auction.com.br';
 
   return {
     terms: {

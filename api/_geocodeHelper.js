@@ -111,7 +111,7 @@ async function queryMapbox(queryText, token, typesParam = 'address,poi,neighborh
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
     const resp = await fetch(url, {
-      headers: { 'User-Agent': 'ArremateOS-Geocoder/1.0' },
+      headers: { 'User-Agent': 'G2Auction-Geocoder/1.0' },
       signal: controller.signal,
     });
     if (!resp.ok) return null;

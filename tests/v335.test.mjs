@@ -73,9 +73,9 @@ const propertyShare = loadTsModule('src/utils/propertyShare.ts');
 const mockTenant = {
   id: '00000000-0000-4000-8000-000000000001',
   slug: 'whitelabel',
-  brandName: 'ArremateOS',
+  brandName: 'G2 Auction',
   tagline: 'Plataforma Inteligente',
-  logoUrl: '/logo/arremate-os-logo.svg',
+  logoUrl: '/logo/g2-auction-icon.svg',
   showLogo: true,
   primaryColor: '#0f172a',
   accentColor: '#0284c7',
