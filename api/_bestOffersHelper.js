@@ -376,14 +376,17 @@ export async function handleBestOffers(req, res, body = {}) {
 
     const selectCols = [
       'id', 'source', 'source_property_id', 'title', 'description',
-      'property_type', 'sale_modality', 'state', 'city', 'neighborhood', 'address',
+      'property_type', 'sale_modality', 'state', 'city', 'neighborhood', 'address', 'zipcode',
       'sale_value', 'current_minimum_value', 'appraisal_value',
       'first_auction_value', 'second_auction_value',
-      'first_auction_date', 'second_auction_date', 'auction_date', 'has_both_auctions',
-      'discount_percentage', 'accepts_financing', 'occupancy_status',
-      'private_area', 'total_area', 'land_area', 'bedrooms', 'parking_spaces',
-      'main_photo_url', 'source_url', 'latitude', 'longitude', 'geocode_precision',
-      'raw_list_data', 'created_at',
+      'first_auction_date', 'second_auction_date', 'auction_date',
+      'discount_percentage', 'calculated_discount_percentage',
+      'accepts_financing', 'accepts_fgts', 'occupancy_status', 'occupied',
+      'private_area', 'total_area', 'land_area', 'useful_area', 'bedrooms', 'parking_spaces',
+      'floor', 'floor_label', 'garage_area_m2', 'garage_size_category', 'garage_type', 'garage_details',
+      'main_photo_url', 'source_url', 'auctioneer', 'payment_conditions', 'registration_number',
+      'latitude', 'longitude', 'geocode_precision',
+      'raw_list_data', 'first_seen_at', 'last_seen_at', 'updated_at',
     ].join(', ');
 
     let q = supabase

@@ -1033,8 +1033,8 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
       ) : (
       /* PAINEL DE FILTROS EM 2 NÍVEIS (ENXUTO + AVANÇADO) */
       <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-        {/* Nível 1: Filtros Principais Sempre Visíveis */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end text-xs">
+        {/* Nível 1: Filtros Principais Sempre Visíveis (4 colunas proporcionais) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end text-xs">
           {/* ESTADO (UF) */}
           <div className="space-y-1">
             <label className="font-bold text-slate-600 uppercase text-[10px]">Estado (UF)</label>
@@ -1109,62 +1109,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
               <option value="60">60%+ de Desconto</option>
             </select>
           </div>
-
-          {/* TOGGLE MAIS FILTROS */}
-          <button
-            type="button"
-            onClick={() => setIsAdvancedFiltersOpen(!isAdvancedFiltersOpen)}
-            className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs px-3 py-2.5 rounded-xl border border-slate-200 flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <Filter className="w-3.5 h-3.5" />
-            <span>Mais Filtros</span>
-            {activeAdvancedFilterCount > 0 && (
-              <span
-                className="text-white text-[10px] font-black px-1.5 py-0.2 rounded-full"
-                style={{ backgroundColor: tenant.primaryColor }}
-              >
-                {activeAdvancedFilterCount}
-              </span>
-            )}
-            {isAdvancedFiltersOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
-
-          {/* BUSCAR + MELHORES OFERTAS IA */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleRunBestOffers()}
-              disabled={loadingBestOffers}
-              className={`flex-1 font-black text-xs px-3 py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-50 ${
-                isBestOffersMode
-                  ? 'bg-emerald-600 text-white ring-2 ring-emerald-200'
-                  : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300'
-              }`}
-              title="IA analisa liquidez das cidades e seleciona os 10 melhores imóveis para você validar"
-            >
-              <Sparkles className={`w-3.5 h-3.5 shrink-0 ${loadingBestOffers ? 'animate-spin' : ''}`} />
-              <span className="truncate">Melhores Ofertas</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsBestOffersMode(false);
-                executeSearch(1);
-              }}
-              disabled={loading}
-              className="text-white font-black text-xs px-3.5 py-2.5 rounded-xl shadow-sm flex items-center justify-center space-x-1.5 transition-all active:scale-95 disabled:opacity-50 shrink-0"
-              style={{
-                background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
-              }}
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span>Buscar</span>
-            </button>
-          </div>
         </div>
 
-        {/* Localização Fina: Bairro, Rua / Logradouro e Condomínio / Edifício */}
+        {/* Nível 2: Localização Fina (Bairro, Rua e Condomínio) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t border-slate-100">
           <div className="space-y-1">
             <label className="font-bold text-slate-600 uppercase text-[10px]">Bairro</label>
@@ -1243,6 +1190,60 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 </button>
               )}
             </div>
+          </div>
+        </div>
+
+        {/* Barra de Ações dos Filtros (alinhada perfeitamente dentro do card) */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100 text-xs">
+          <button
+            type="button"
+            onClick={() => setIsAdvancedFiltersOpen(!isAdvancedFiltersOpen)}
+            className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs px-3.5 py-2.5 rounded-xl border border-slate-200 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Filter className="w-3.5 h-3.5" />
+            <span>Mais Filtros</span>
+            {activeAdvancedFilterCount > 0 && (
+              <span
+                className="text-white text-[10px] font-black px-1.5 py-0.2 rounded-full"
+                style={{ backgroundColor: tenant.primaryColor }}
+              >
+                {activeAdvancedFilterCount}
+              </span>
+            )}
+            {isAdvancedFiltersOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleRunBestOffers()}
+              disabled={loadingBestOffers}
+              className={`font-black text-xs px-4 py-2.5 rounded-xl shadow-xs inline-flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50 ${
+                isBestOffersMode
+                  ? 'bg-emerald-600 text-white ring-2 ring-emerald-200'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300'
+              }`}
+              title="IA analisa liquidez das cidades e seleciona os 10 melhores imóveis para você validar"
+            >
+              <Sparkles className={`w-3.5 h-3.5 shrink-0 ${loadingBestOffers ? 'animate-spin' : ''}`} />
+              <span>Melhores Ofertas IA (Top 10)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsBestOffersMode(false);
+                executeSearch(1);
+              }}
+              disabled={loading}
+              className="text-white font-black text-xs px-5 py-2.5 rounded-xl shadow-sm inline-flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50"
+              style={{
+                background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
+              }}
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Buscar</span>
+            </button>
           </div>
         </div>
 
