@@ -266,30 +266,38 @@ function deterministicCityLiquidityEval(cityStats) {
 }
 
 async function runGeminiCityLiquidityAnalysis(cityList, ufLabel) {
-  const { apiKey } = resolveGeminiApiKey();
-  if (!apiKey || !Array.isArray(cityList) || cityList.length === 0) {
-    return null;
-  }
-
-  const deadline = Date.now() + 14000;
-  let models;
   try {
-    models = await discoverGeminiModels(apiKey, deadline);
-  } catch {
-    return null;
-  }
-  const preferredModels = (models || []).filter((m) => /flash/i.test(m)).slice(0, 2);
-  const targetModels = preferredModels.length > 0 ? preferredModels : (models || []).slice(0, 1);
+    const { apiKey, envVarName, looksLikeGoogleKey } = resolveGeminiApiKey();
+    if (!apiKey || !Array.isArray(cityList) || cityList.length === 0) {
+      return null;
+    }
 
-  const compactCities = cityList.map((c) => ({
-    city: c.city,
-    state: c.state,
-    ofertas: c.activeCount,
-    desagioMedioPct: Math.round(c.avgDiscountPct),
-    pctFinanciavel: Math.round(c.financableRatio * 100),
-  }));
+    const deadline = Date.now() + 14000;
+    const discovery = await discoverGeminiModels(apiKey, process.env, {
+      envVarName,
+      looksLikeGoogleKey,
+    });
+    if (!discovery?.ok && discovery?.authError) {
+      return null;
+    }
 
-  const prompt = `Você é um analista sênior de liquidez imobiliária no Brasil.
+    const models = Array.isArray(discovery?.models) ? discovery.models : [];
+    if (models.length === 0) {
+      return null;
+    }
+
+    const preferredModels = models.filter((m) => /flash/i.test(m)).slice(0, 2);
+    const targetModels = preferredModels.length > 0 ? preferredModels : models.slice(0, 1);
+
+    const compactCities = cityList.map((c) => ({
+      city: c.city,
+      state: c.state,
+      ofertas: c.activeCount,
+      desagioMedioPct: Math.round(c.avgDiscountPct),
+      pctFinanciavel: Math.round(c.financableRatio * 100),
+    }));
+
+    const prompt = `Você é um analista sênior de liquidez imobiliária no Brasil.
 Avalie estas cidades encontradas para leilões (${ufLabel || 'Brasil'}) e atribua a cada uma um índice realista de liquidez de revenda/locação (0 a 100), classificação ("ALTA", "MEDIA" ou "BAIXA") e uma justificativa objetiva em até 110 caracteres.
 
 Cidades candidatas:
@@ -309,48 +317,52 @@ Responda APENAS JSON válido no formato exato:
   ]
 }`;
 
-  for (const model of targetModels) {
-    const remaining = deadline - Date.now();
-    if (remaining < 3500) break;
+    for (const model of targetModels) {
+      const remaining = deadline - Date.now();
+      if (remaining < 3500) break;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(10000, remaining));
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.min(10000, remaining));
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          model
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const genConfig = buildGemini3GenerationConfig(model, {
-        temperature: 0.2,
-        maxOutputTokens: 1600,
-        wantJson: true,
-      });
+        const genConfig = buildGemini3GenerationConfig({
+          model,
+          temperature: 0.2,
+          maxOutputTokens: 2048,
+          useSearch: false,
+        });
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: genConfig,
-        }),
-      });
-      if (!resp.ok) continue;
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: genConfig,
+          }),
+        });
+        if (!resp.ok) continue;
 
-      const data = await resp.json();
-      const rawText = extractGeminiResponseText(data);
-      const parsed = extractJsonFromGeminiText(rawText);
-      if (parsed && Array.isArray(parsed.cities) && parsed.cities.length > 0) {
-        return { modelUsed: model, parsed };
+        const data = await resp.json();
+        const rawText = extractGeminiResponseText(data);
+        const parsed = extractJsonFromGeminiText(rawText);
+        if (parsed && Array.isArray(parsed.cities) && parsed.cities.length > 0) {
+          return { modelUsed: model, parsed };
+        }
+      } catch {
+        // tenta próximo modelo ou cai no fallback determinístico
+      } finally {
+        clearTimeout(timer);
       }
-    } catch {
-      // tenta próximo modelo ou cai no fallback determinístico
-    } finally {
-      clearTimeout(timer);
     }
-  }
 
-  return null;
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export async function handleBestOffers(req, res, body = {}) {
