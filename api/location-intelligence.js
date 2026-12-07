@@ -25,6 +25,7 @@ import { checkAndConsumeTenantAiCredit } from './_tenantQuota.js';
 import { handleGeocodeProperties } from './_geocodeHelper.js';
 import { handleImageProxy } from './_imageProxyHelper.js';
 import { handleShareTokens } from './_shareTokensHelper.js';
+import { handleTenantUsers } from './_tenantUsersHelper.js';
 import { handleBestOffers, resolveActiveAuctionOffer } from './_bestOffersHelper.js';
 
 export { resolveActiveAuctionOffer };
@@ -1037,6 +1038,21 @@ export default async function handler(req, res) {
       }
     }
     return handleShareTokens(req, res, body);
+  }
+
+  const isTenantUsersAction =
+    req.query?.action === 'tenant-users' ||
+    (typeof req.url === 'string' && req.url.includes('action=tenant-users'));
+  if (isTenantUsersAction) {
+    let body = {};
+    if (req.method === 'POST') {
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        body = {};
+      }
+    }
+    return handleTenantUsers(req, res, body);
   }
 
   res.setHeader('Content-Type', 'application/json; charset=utf-8');

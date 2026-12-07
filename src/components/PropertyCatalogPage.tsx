@@ -174,7 +174,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
   onOpenPlans,
   onOpenAuth,
 }) => {
-  const { tenant } = useTenant();
+  const { tenant, refreshTenantFromDb } = useTenant();
   const { user } = useAuth();
   const {
     favorites,
@@ -606,7 +606,10 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           excludedCities,
           liquidityLevels: activeLevels,
           tenantId: tenant.id,
+          userId: user?.id,
         });
+
+        refreshTenantFromDb().catch(() => {});
 
         setBestOffersAiMode(res.aiMode);
         setBestOffersSummary(res.summary);
@@ -645,6 +648,8 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
       selectedLiquidityLevels,
       selectedState,
       tenant.id,
+      user?.id,
+      refreshTenantFromDb,
     ]
   );
 

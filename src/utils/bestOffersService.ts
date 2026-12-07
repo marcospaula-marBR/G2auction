@@ -43,6 +43,7 @@ export async function fetchBestOffersIa(params: {
   excludedCities?: string[];
   liquidityLevels?: LiquidityTier[];
   tenantId?: string;
+  userId?: string;
 }): Promise<BestOffersResponse> {
   const resp = await fetch('/api/location-intelligence', {
     method: 'POST',

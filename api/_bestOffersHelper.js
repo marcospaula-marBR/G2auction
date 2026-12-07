@@ -4,6 +4,7 @@
  * 2) `handleBestOffers`: motor IA de seleção das melhores cidades por liquidez + top ofertas ranqueadas.
  */
 import { createClient } from '@supabase/supabase-js';
+import { checkAndConsumeTenantAiCredit } from './_tenantQuota.js';
 import {
   resolveGeminiApiKey,
   discoverGeminiModels,
@@ -11,6 +12,23 @@ import {
   extractGeminiResponseText,
   extractJsonFromGeminiText,
 } from './_geminiHelper.js';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Regra pura de elegibilidade de plano para Melhores Ofertas IA (exportada para testes):
+ * - Override explícito `features.bestOffersIa === true` libera.
+ * - Override explícito `features.bestOffersIa === false` bloqueia.
+ * - Sem override explícito, libera para planos PRO e ENTERPRISE e bloqueia STARTER.
+ */
+export function isBestOffersAllowedForTenant(tenantRow) {
+  if (!tenantRow || typeof tenantRow !== 'object') return false;
+  const featVal = tenantRow?.features?.bestOffersIa;
+  if (featVal === true) return true;
+  if (featVal === false) return false;
+  const plan = String(tenantRow.plan || '').toUpperCase();
+  return plan === 'PRO' || plan === 'ENTERPRISE';
+}
 
 function stripAccentsLower(str) {
   return String(str || '')
@@ -373,6 +391,40 @@ export async function handleBestOffers(req, res, body = {}) {
   }
 
   try {
+    const cleanTenantId = typeof body?.tenantId === 'string' ? body.tenantId.trim() : '';
+    const cleanUserId = typeof body?.userId === 'string' && UUID_REGEX.test(body.userId.trim()) ? body.userId.trim() : null;
+
+    if (UUID_REGEX.test(cleanTenantId)) {
+      const { data: tenantRow } = await supabase
+        .from('tenants')
+        .select('id, plan, features, active, subscription_status, trial_ends_at')
+        .eq('id', cleanTenantId)
+        .maybeSingle();
+
+      if (tenantRow && !isBestOffersAllowedForTenant(tenantRow)) {
+        return res.status(403).json({
+          ok: false,
+          code: 'PLAN_REQUIRED',
+          error:
+            'O recurso Melhores Ofertas IA (Top 10 por Liquidez) é exclusivo dos planos Pro e Enterprise. Faça upgrade para liberar.',
+        });
+      }
+
+      const quotaCheck = await checkAndConsumeTenantAiCredit(supabase, {
+        tenantId: cleanTenantId,
+        feature: 'BEST_OFFERS_IA',
+        userId: cleanUserId,
+      });
+      if (!quotaCheck.allowed) {
+        return res.status(quotaCheck.status || 429).json({
+          ok: false,
+          code: quotaCheck.code,
+          error: quotaCheck.error,
+          quota: quotaCheck.quota,
+        });
+      }
+    }
+
     const state = body?.state ? String(body.state).trim().toUpperCase().slice(0, 2) : '';
     const selectedBank = body?.selectedBank ? String(body.selectedBank).trim().toUpperCase() : 'ALL';
     const propertyType = body?.propertyType ? String(body.propertyType).trim() : 'Todos';

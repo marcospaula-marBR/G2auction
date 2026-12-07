@@ -23,6 +23,9 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertTriangle,
+  Users,
+  Search,
+  ShieldCheck,
 } from 'lucide-react';
 import { useTenant, type TenantFeatures } from '../config/tenant';
 import { useAuth } from '../config/auth';
@@ -43,6 +46,13 @@ import {
   buildControlledShareUrl,
   type ShareTokenRecord,
 } from '../utils/shareTokensService';
+import {
+  fetchTenantMembers,
+  updateTenantMemberStatus,
+  updateTenantMemberRole,
+  type TenantMemberRecord,
+  type TenantMembersSummary,
+} from '../utils/tenantUsersService';
 
 interface WhiteLabelStudioModalProps {
   isOpen: boolean;
@@ -131,6 +141,19 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
   const [loadingTokens, setLoadingTokens] = useState(false);
   const [copiedTokenId, setCopiedTokenId] = useState<string | null>(null);
 
+  // Estado de Gestão de Clientes/Usuários da Empresa (`tenant_members`)
+  const [membersList, setMembersList] = useState<TenantMemberRecord[]>([]);
+  const [membersSummary, setMembersSummary] = useState<TenantMembersSummary>({
+    total: 0,
+    active: 0,
+    blocked: 0,
+    withConsent: 0,
+  });
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [membersError, setMembersError] = useState<string | null>(null);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [updatingMemberId, setUpdatingMemberId] = useState<string | null>(null);
+
   useEffect(() => {
     if (!isOpen) return;
     setEditPlan(tenant.plan);
@@ -152,10 +175,28 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
     }
   }, [tenant.slug, user?.isManager]);
 
+  const loadMembers = useCallback(async () => {
+    if (!user?.isManager || !UUID_REGEX.test(tenant.id)) return;
+    setLoadingMembers(true);
+    setMembersError(null);
+    try {
+      const res = await fetchTenantMembers(tenant.id);
+      if (res.ok) {
+        setMembersList(res.items);
+        setMembersSummary(res.summary);
+      } else {
+        setMembersError(res.error || 'Falha ao carregar usuários desta empresa.');
+      }
+    } finally {
+      setLoadingMembers(false);
+    }
+  }, [tenant.id, user?.isManager]);
+
   useEffect(() => {
     if (!isOpen) return;
     loadTokens();
-  }, [isOpen, loadTokens]);
+    loadMembers();
+  }, [isOpen, loadTokens, loadMembers]);
 
   if (!isOpen) return null;
 
@@ -302,6 +343,62 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
       setTokensList((prev) => prev.map((t) => (t.id === item.id ? res.item! : t)));
     }
   };
+
+  const handleToggleMemberStatus = async (m: TenantMemberRecord) => {
+    const nextStatus: 'ACTIVE' | 'BLOCKED' = m.status === 'BLOCKED' ? 'ACTIVE' : 'BLOCKED';
+    setUpdatingMemberId(m.id);
+    setMembersError(null);
+    try {
+      const res = await updateTenantMemberStatus(tenant.id, m.id, nextStatus);
+      if (!res.ok) {
+        setMembersError(res.error || 'Não foi possível alterar status do usuário.');
+        return;
+      }
+      setMembersList((prev) => {
+        const updatedList = prev.map((row) =>
+          row.id === m.id ? { ...row, status: nextStatus } : row
+        );
+        setMembersSummary({
+          total: updatedList.length,
+          active: updatedList.filter((r) => r.status === 'ACTIVE').length,
+          blocked: updatedList.filter((r) => r.status === 'BLOCKED').length,
+          withConsent: updatedList.filter((r) => Boolean(r.terms_accepted_at)).length,
+        });
+        return updatedList;
+      });
+    } finally {
+      setUpdatingMemberId(null);
+    }
+  };
+
+  const handleToggleMemberRole = async (m: TenantMemberRecord) => {
+    if (m.role !== 'investor' && m.role !== 'partner') return;
+    const nextRole: 'investor' | 'partner' = m.role === 'investor' ? 'partner' : 'investor';
+    setUpdatingMemberId(m.id);
+    setMembersError(null);
+    try {
+      const res = await updateTenantMemberRole(tenant.id, m.id, nextRole);
+      if (!res.ok) {
+        setMembersError(res.error || 'Não foi possível alterar perfil do usuário.');
+        return;
+      }
+      setMembersList((prev) =>
+        prev.map((row) => (row.id === m.id ? { ...row, role: nextRole } : row))
+      );
+    } finally {
+      setUpdatingMemberId(null);
+    }
+  };
+
+  const filteredMembers = membersList.filter((m) => {
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (m.email || '').toLowerCase().includes(q) ||
+      (m.full_name || '').toLowerCase().includes(q) ||
+      (m.phone || '').toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
@@ -793,6 +890,171 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
               </>
             )}
           </div>
+
+          {/* Gestão de Clientes / Usuários White-Label */}
+          {user?.isManager && UUID_REGEX.test(tenant.id) && (
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-black text-slate-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-sky-600" /> Clientes / Usuários desta Empresa (White-Label)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Cada licenciado controla seus próprios usuários, acompanha o aceite LGPD e pode bloquear acessos em 1 clique.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadMembers}
+                  disabled={loadingMembers}
+                  className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-bold text-slate-700 inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingMembers ? 'animate-spin' : ''}`} />
+                  <span>Atualizar lista</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-white border border-slate-200 rounded-xl p-2">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Ativos</span>
+                  <span className="text-sm font-black text-emerald-700">{membersSummary.active}</span>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-2">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Bloqueados</span>
+                  <span className="text-sm font-black text-red-700">{membersSummary.blocked}</span>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-2">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase block">Aceite LGPD</span>
+                  <span className="text-sm font-black text-sky-700">{membersSummary.withConsent}</span>
+                </div>
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder="Filtrar por nome, e-mail ou telefone..."
+                  className="w-full bg-white border border-slate-300 rounded-xl pl-8 pr-3 py-2 text-xs font-medium text-slate-800"
+                />
+              </div>
+
+              {membersError && (
+                <div className="bg-red-50 border border-red-200 text-red-800 px-3 py-2 rounded-xl text-[11px] font-bold">
+                  {membersError}
+                </div>
+              )}
+
+              {loadingMembers && membersList.length === 0 ? (
+                <div className="text-center py-4 text-[11px] text-slate-500 font-bold">
+                  Carregando clientes desta empresa...
+                </div>
+              ) : filteredMembers.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-3 text-center text-[11px] text-slate-500">
+                  Nenhum usuário cadastrado ou encontrado nesta empresa ainda.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                  {filteredMembers.map((m) => {
+                    const isAdminRow = m.role === 'superadmin' || m.role === 'tenant_admin';
+                    const isBlocked = m.status === 'BLOCKED';
+                    return (
+                      <div
+                        key={m.id}
+                        className="bg-white border border-slate-200 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-black text-slate-900 truncate">
+                              {m.full_name || m.email || `Usuário ${m.user_id.slice(0, 8)}`}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md font-black text-[10px] ${
+                                m.role === 'superadmin'
+                                  ? 'bg-purple-100 text-purple-800'
+                                  : m.role === 'tenant_admin'
+                                  ? 'bg-indigo-100 text-indigo-800'
+                                  : m.role === 'partner'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-sky-100 text-sky-800'
+                              }`}
+                            >
+                              {m.role === 'superadmin'
+                                ? 'Superadmin'
+                                : m.role === 'tenant_admin'
+                                ? 'Admin Empresa'
+                                : m.role === 'partner'
+                                ? 'Parceiro'
+                                : 'Investidor'}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md font-black text-[10px] ${
+                                isBlocked
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              {isBlocked ? 'Bloqueado' : 'Ativo'}
+                            </span>
+                            {m.terms_accepted_at && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]"
+                                title={`Aceito em ${new Date(m.terms_accepted_at).toLocaleString('pt-BR')}`}
+                              >
+                                <ShieldCheck className="w-3 h-3" />
+                                <span>LGPD {m.terms_version || 'OK'}</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                            {m.email || m.user_id}
+                            {m.phone ? ` · ${m.phone}` : ''}
+                            {m.last_seen_at
+                              ? ` · Último acesso: ${new Date(m.last_seen_at).toLocaleDateString('pt-BR')}`
+                              : ''}
+                          </div>
+                        </div>
+
+                        {!isAdminRow && (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={updatingMemberId === m.id}
+                              onClick={() => handleToggleMemberRole(m)}
+                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold disabled:opacity-50"
+                              title="Alternar entre Investidor e Parceiro"
+                            >
+                              {m.role === 'investor' ? 'Virar Parceiro' : 'Virar Investidor'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={updatingMemberId === m.id}
+                              onClick={() => handleToggleMemberStatus(m)}
+                              className={`px-2.5 py-1 rounded-lg font-black inline-flex items-center gap-1 disabled:opacity-50 ${
+                                isBlocked
+                                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                                  : 'bg-red-50 hover:bg-red-100 text-red-700'
+                              }`}
+                            >
+                              {isBlocked ? (
+                                <span>Reativar</span>
+                              ) : (
+                                <>
+                                  <Ban className="w-3 h-3" />
+                                  <span>Bloquear</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Identidade do Tenant */}
           <div className="space-y-4">

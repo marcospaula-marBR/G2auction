@@ -18,10 +18,12 @@ import {
 } from 'lucide-react';
 import { useTenant } from '../config/tenant';
 import { PLAN_CATALOG, TRIAL_DEFAULTS, type TenantPlan } from '../utils/tenantBilling';
+import type { LegalDocTab } from '../data/legalDocuments';
 
 interface LandingPageProps {
   onEnterApp: () => void;
   onOpenAuth: () => void;
+  onOpenLegalDoc?: (tab: LegalDocTab) => void;
 }
 
 const FAQ_ITEMS = [
@@ -47,7 +49,11 @@ const FAQ_ITEMS = [
   },
 ];
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp, onOpenAuth }) => {
+export const LandingPage: React.FC<LandingPageProps> = ({
+  onEnterApp,
+  onOpenAuth,
+  onOpenLegalDoc,
+}) => {
   const { tenant } = useTenant();
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
@@ -542,6 +548,47 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp, onOpenAuth
           );
         })}
       </section>
+
+      {/* Footer Legal & LGPD */}
+      <footer className="bg-white border-t border-slate-200 py-6 px-4 sm:px-6 text-xs text-slate-500">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="font-bold text-slate-700">
+            © {new Date().getFullYear()} {tenant.brandName}. Todos os direitos reservados.
+          </div>
+          {onOpenLegalDoc && (
+            <div className="flex flex-wrap items-center justify-center gap-4 font-bold text-slate-600">
+              <button
+                type="button"
+                onClick={() => onOpenLegalDoc('terms')}
+                className="hover:text-slate-900 underline"
+              >
+                Termos de Uso
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalDoc('privacy')}
+                className="hover:text-slate-900 underline"
+              >
+                Privacidade (LGPD)
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalDoc('dpa')}
+                className="hover:text-slate-900 underline"
+              >
+                Anexo White-Label (DPA)
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalDoc('risk')}
+                className="hover:text-slate-900 underline"
+              >
+                Aviso de Risco &amp; IA
+              </button>
+            </div>
+          )}
+        </div>
+      </footer>
     </div>
   );
 };

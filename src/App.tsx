@@ -16,6 +16,8 @@ import { RadarIAModal } from './components/RadarIAModal';
 import { LocationIntelligenceModal } from './components/LocationIntelligenceModal';
 import { TenantBillingBanner, TenantBlockedScreen } from './components/TenantBillingGate';
 import { LandingPage } from './components/LandingPage';
+import { LegalDocsModal } from './components/LegalDocsModal';
+import type { LegalDocTab } from './data/legalDocuments';
 import { TenantProvider, useTenant } from './config/tenant';
 import { evaluateTenantAccess } from './utils/tenantBilling';
 import { AuthProvider, useAuth } from './config/auth';
@@ -51,12 +53,12 @@ import {
 import { validateShareToken, type ShareTokenValidationResult } from './utils/shareTokensService';
 import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles, Lock, Clock } from 'lucide-react';
 
-const APP_VERSION = 'v3.38.1';
+const APP_VERSION = 'v3.39.0';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
   const { tenant } = useTenant();
-  const { user, authNotice, clearAuthNotice } = useAuth();
+  const { user, authNotice, clearAuthNotice, isPasswordRecoveryMode, signOut } = useAuth();
   const [adminBillingBypass, setAdminBillingBypass] = useState(false);
 
   const [shareTokenStatus, setShareTokenStatus] = useState<ShareTokenValidationResult | null>(null);
@@ -200,6 +202,13 @@ function AppContent() {
   const [isMaxBidOpen, setIsMaxBidOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [locationAiProperty, setLocationAiProperty] = useState<Property | null>(null);
+  const [legalModalTab, setLegalModalTab] = useState<LegalDocTab | null>(null);
+
+  useEffect(() => {
+    if (isPasswordRecoveryMode) {
+      setIsAuthOpen(true);
+    }
+  }, [isPasswordRecoveryMode]);
 
   // Perfil do Radar IA (carregado do Supabase se logado, ou localStorage)
   const [radarProfile, setRadarProfile] = useState<UserRadarProfile>(DEFAULT_RADAR_PROFILE);
@@ -356,8 +365,18 @@ function AppContent() {
         <LandingPage
           onEnterApp={handleCloseLanding}
           onOpenAuth={() => setIsAuthOpen(true)}
+          onOpenLegalDoc={(tab) => setLegalModalTab(tab)}
         />
-        <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+        <AuthModal
+          isOpen={isAuthOpen}
+          onClose={() => setIsAuthOpen(false)}
+          onOpenLegalDoc={(tab) => setLegalModalTab(tab)}
+        />
+        <LegalDocsModal
+          isOpen={Boolean(legalModalTab)}
+          initialTab={legalModalTab || 'terms'}
+          onClose={() => setLegalModalTab(null)}
+        />
       </>
     );
   }
@@ -437,7 +456,65 @@ function AppContent() {
             </div>
           </div>
         </div>
-        <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+        <AuthModal
+          isOpen={isAuthOpen}
+          onClose={() => setIsAuthOpen(false)}
+          onOpenLegalDoc={(tab) => setLegalModalTab(tab)}
+        />
+        <LegalDocsModal
+          isOpen={Boolean(legalModalTab)}
+          initialTab={legalModalTab || 'terms'}
+          onClose={() => setLegalModalTab(null)}
+        />
+      </div>
+    );
+  }
+
+  if (user?.isBlockedInTenant && !user?.isManager) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
+        <div className="bg-white text-slate-900 w-full max-w-md rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
+          <div className="p-6 bg-red-600 text-white flex items-center justify-between">
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-widest text-red-100 block">
+                {tenant.brandName} · Controle de Acesso
+              </span>
+              <h2 className="text-lg font-black mt-0.5">Acesso Suspenso pelo Administrador</h2>
+            </div>
+            <Lock className="w-6 h-6 text-white shrink-0" />
+          </div>
+          <div className="p-6 space-y-4 text-xs sm:text-sm text-slate-700 leading-relaxed">
+            <p>
+              Sua conta (<strong>{user.email}</strong>) está temporariamente bloqueada para acessar o ambiente de{' '}
+              <strong>{tenant.brandName}</strong>.
+            </p>
+            <p className="text-xs text-slate-500">
+              Entre em contato com o suporte responsável pelo e-mail{' '}
+              <strong>{tenant.supportEmail || 'suporte@arremateos.com.br'}</strong> para reativar seu acesso.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => signOut()}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs"
+              >
+                Sair desta Conta
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('terms')}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs"
+              >
+                Ver Termos de Uso
+              </button>
+            </div>
+          </div>
+        </div>
+        <LegalDocsModal
+          isOpen={Boolean(legalModalTab)}
+          initialTab={legalModalTab || 'terms'}
+          onClose={() => setLegalModalTab(null)}
+        />
       </div>
     );
   }
@@ -451,7 +528,16 @@ function AppContent() {
           onOpenAuth={() => setIsAuthOpen(true)}
           onOpenPlans={() => setIsLandingOpen(true)}
         />
-        <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+        <AuthModal
+          isOpen={isAuthOpen}
+          onClose={() => setIsAuthOpen(false)}
+          onOpenLegalDoc={(tab) => setLegalModalTab(tab)}
+        />
+        <LegalDocsModal
+          isOpen={Boolean(legalModalTab)}
+          initialTab={legalModalTab || 'terms'}
+          onClose={() => setLegalModalTab(null)}
+        />
       </>
     );
   }
@@ -761,6 +847,13 @@ function AppContent() {
       <AuthModal
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
+        onOpenLegalDoc={(tab) => setLegalModalTab(tab)}
+      />
+
+      <LegalDocsModal
+        isOpen={Boolean(legalModalTab)}
+        initialTab={legalModalTab || 'terms'}
+        onClose={() => setLegalModalTab(null)}
       />
 
       <RadarIAModal
@@ -834,6 +927,27 @@ function AppContent() {
               className="text-sky-700 hover:text-sky-900 font-bold underline"
             >
               Planos &amp; White-Label
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('terms')}
+              className="text-slate-600 hover:text-slate-900 font-bold underline"
+            >
+              Termos de Uso
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('privacy')}
+              className="text-slate-600 hover:text-slate-900 font-bold underline"
+            >
+              Privacidade (LGPD)
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('risk')}
+              className="text-slate-600 hover:text-slate-900 font-bold underline"
+            >
+              Aviso de Risco &amp; IA
             </button>
             <p>
               © {new Date().getFullYear()} {tenant.brandName} ({APP_VERSION}). Plataforma de Leilões Imobiliários.
