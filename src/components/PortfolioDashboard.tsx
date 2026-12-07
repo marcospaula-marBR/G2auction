@@ -53,7 +53,11 @@ import {
   type OfficialBcbRates,
   type BcbPeriodBenchmark,
 } from '../utils/bcbRatesService';
-import { openInvestorDossierPdf } from '../utils/investorPdfReport';
+import {
+  openInvestorDossierPdf,
+  downloadAndOpenInvestorDossierPdf,
+  shareInvestorDossierPdfOnWhatsApp,
+} from '../utils/investorPdfReport';
 import {
   PieChart as PieChartIcon,
   Layers,
@@ -761,18 +765,40 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
     }
   };
 
+  const [dossierBusy, setDossierBusy] = useState<'download' | 'whatsapp' | null>(null);
+
+  const getInvestorDossierPayload = () => ({
+    tenant,
+    investorName: user?.name || 'Investidor Visitante',
+    investorEmail: user?.email || tenant.supportEmail,
+    vehicles,
+    quotasByVehicle: positionSummary.quotasByVehicle,
+    ledgerEvents,
+    intents,
+    capitalCalls,
+    bcbRates,
+  });
+
   const handleOpenDossierPdf = () => {
-    openInvestorDossierPdf({
-      tenant,
-      investorName: user?.name || 'Investidor Visitante',
-      investorEmail: user?.email || tenant.supportEmail,
-      vehicles,
-      quotasByVehicle: positionSummary.quotasByVehicle,
-      ledgerEvents,
-      intents,
-      capitalCalls,
-      bcbRates,
-    });
+    openInvestorDossierPdf(getInvestorDossierPayload());
+  };
+
+  const handleDownloadAndOpenDossierPdf = async () => {
+    setDossierBusy('download');
+    try {
+      await downloadAndOpenInvestorDossierPdf(getInvestorDossierPayload());
+    } finally {
+      setDossierBusy(null);
+    }
+  };
+
+  const handleShareDossierWhatsApp = async () => {
+    setDossierBusy('whatsapp');
+    try {
+      await shareInvestorDossierPdfOnWhatsApp(getInvestorDossierPayload());
+    } finally {
+      setDossierBusy(null);
+    }
   };
 
   const handleExecuteLiquidation = async () => {
@@ -870,11 +896,21 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleOpenDossierPdf}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-2xs"
+              disabled={dossierBusy !== null}
+              onClick={handleDownloadAndOpenDossierPdf}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-2xs disabled:opacity-60"
             >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Dossiê PDF</span>
+              <Download className="w-3.5 h-3.5" />
+              <span>{dossierBusy === 'download' ? 'Gerando PDF...' : 'Baixar e Abrir PDF'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={dossierBusy !== null}
+              onClick={handleShareDossierWhatsApp}
+              className="px-3 py-2 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-2xs disabled:opacity-60"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>{dossierBusy === 'whatsapp' ? 'Preparando...' : 'WhatsApp PDF'}</span>
             </button>
             {!user ? (
               <button
@@ -1606,12 +1642,30 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={handleOpenDossierPdf}
-                  className="px-4 py-2 rounded-xl text-white font-bold flex items-center gap-1.5"
+                  disabled={dossierBusy !== null}
+                  onClick={handleDownloadAndOpenDossierPdf}
+                  className="px-4 py-2 rounded-xl text-white font-bold flex items-center gap-1.5 disabled:opacity-60"
                   style={{ backgroundColor: tenant.primaryColor }}
                 >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{dossierBusy === 'download' ? 'Gerando PDF...' : 'Baixar e Abrir Dossiê PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={dossierBusy !== null}
+                  onClick={handleShareDossierWhatsApp}
+                  className="px-4 py-2 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-black flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>{dossierBusy === 'whatsapp' ? 'Preparando...' : 'Enviar PDF WhatsApp'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenDossierPdf}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold flex items-center gap-1.5"
+                >
                   <FileText className="w-3.5 h-3.5" />
-                  <span>Gerar Dossiê PDF White-Label</span>
+                  <span>Imprimir</span>
                 </button>
                 <button
                   type="button"

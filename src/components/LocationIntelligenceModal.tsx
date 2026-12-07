@@ -23,9 +23,15 @@ import {
   Printer,
   Scale,
   Building2,
+  Download,
+  MessageCircle,
 } from 'lucide-react';
 import { useTenant } from '../config/tenant';
-import { openLocationFullReportPdf } from '../utils/locationFullReportPdf';
+import {
+  openLocationFullReportPdf,
+  downloadAndOpenLocationFullReportPdf,
+  shareLocationFullReportPdfOnWhatsApp,
+} from '../utils/locationFullReportPdf';
 import { buildPropertyPortalLinks } from '../utils/portalLinksHelper';
 
 export interface LocationAiDossier {
@@ -242,6 +248,8 @@ export const LocationIntelligencePanel: React.FC<{
   const [loading, setLoading] = useState(false);
   const [checkingCache, setCheckingCache] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState<'download' | 'whatsapp' | null>(null);
+  const [pdfFeedback, setPdfFeedback] = useState<string | null>(null);
 
   const runLookup = useCallback(
     async (opts: { forceRefresh?: boolean; cacheOnly?: boolean } = {}) => {
@@ -343,15 +351,70 @@ export const LocationIntelligencePanel: React.FC<{
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {dossier && !loading && !checkingCache && (
-            <button
-              type="button"
-              onClick={() => openLocationFullReportPdf(property, dossier, tenant)}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95"
-              title="Gerar PDF com dados do imóvel, oferta, viabilidade financeira e inteligência urbana"
-            >
-              <Printer className="w-4 h-4" />
-              <span>Gerar Relatório Completo (PDF)</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={pdfBusy !== null}
+                onClick={async () => {
+                  setPdfBusy('download');
+                  setPdfFeedback(null);
+                  try {
+                    const res = await downloadAndOpenLocationFullReportPdf(property, dossier, tenant);
+                    setPdfFeedback(
+                      res.opened
+                        ? `PDF "${res.filename}" baixado e aberto em nova aba!`
+                        : `PDF "${res.filename}" baixado no seu dispositivo.`
+                    );
+                  } catch (err: any) {
+                    setPdfFeedback(err?.message || 'Erro ao gerar PDF.');
+                  } finally {
+                    setPdfBusy(null);
+                  }
+                }}
+                className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-60"
+                title="Baixar arquivo PDF e abrir imediatamente em nova aba"
+              >
+                {pdfBusy === 'download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                <span>{pdfBusy === 'download' ? 'Gerando PDF...' : 'Baixar e Abrir PDF'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={pdfBusy !== null}
+                onClick={async () => {
+                  setPdfBusy('whatsapp');
+                  setPdfFeedback(null);
+                  try {
+                    const res = await shareLocationFullReportPdfOnWhatsApp(property, dossier, tenant);
+                    if (res.ok) {
+                      setPdfFeedback(
+                        res.method === 'native_file_share'
+                          ? `PDF "${res.filename}" compartilhado via WhatsApp!`
+                          : `PDF "${res.filename}" baixado e WhatsApp aberto — anexe o arquivo na conversa.`
+                      );
+                    }
+                  } catch (err: any) {
+                    setPdfFeedback(err?.message || 'Erro ao enviar PDF para WhatsApp.');
+                  } finally {
+                    setPdfBusy(null);
+                  }
+                }}
+                className="px-3.5 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-black text-xs shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-60"
+                title="Enviar relatório PDF + resumo para o WhatsApp"
+              >
+                {pdfBusy === 'whatsapp' ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageCircle className="w-4 h-4" />}
+                <span>{pdfBusy === 'whatsapp' ? 'Preparando...' : 'WhatsApp (PDF)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openLocationFullReportPdf(property, dossier, tenant)}
+                className="px-2.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1 transition-all"
+                title="Visualizar para impressão"
+              >
+                <Printer className="w-4 h-4" />
+              </button>
+            </>
           )}
 
           <button
@@ -382,6 +445,19 @@ export const LocationIntelligencePanel: React.FC<{
           </button>
         </div>
       </div>
+
+      {pdfFeedback && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl p-3 font-bold flex items-center justify-between gap-2">
+          <span>{pdfFeedback}</span>
+          <button
+            type="button"
+            onClick={() => setPdfFeedback(null)}
+            className="text-emerald-700 hover:text-emerald-900 font-black px-1.5"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="bg-red-50 border border-red-200 text-red-900 rounded-2xl p-3 font-semibold flex items-center gap-2">

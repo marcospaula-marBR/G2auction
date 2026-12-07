@@ -9,6 +9,12 @@ import {
   formatCurrencyBRL,
   generateScenarios,
 } from './financial';
+import {
+  downloadAndOpenPdfFromHtml,
+  openCleanHtmlPreview,
+  sharePdfViaWhatsApp,
+} from './pdfDelivery';
+import { buildPropertyShareUrl } from './propertyShare';
 
 function escapeHtml(text: unknown): string {
   return String(text ?? '')
@@ -1078,11 +1084,39 @@ export function buildLocationFullReportHtml(
   <div class="footer">
     <strong>Aviso Técnico:</strong> Este relatório unifica os dados cadastrais da oferta, simulações financeiras determinísticas (com parâmetros padrão de ITBI+registro 4%, leiloeiro 5%, reforma e manutenção estimadas), dados públicos oficiais do IBGE e análise de inteligência local. Valide sempre a matrícula atualizada no CRI e o edital oficial antes de efetuar lances.
   </div>
-  <script>
-    window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 280); });
-  </script>
 </body>
 </html>`;
+}
+
+export function buildLocationWhatsAppSummary(
+  property: any,
+  dossier: LocationAiDossier,
+  tenant: TenantConfig
+): string {
+  const { propertyInfo, offerInfo, viability } = computePropertyViabilityForReport(property, dossier);
+  const baseSc = viability.scenarios.find((s) => s.name === 'Base') || viability.scenarios[0];
+  const shareUrl = buildPropertyShareUrl(property, tenant);
+  return [
+    `*${tenant.brandName} — Dossiê Completo de Oportunidade (PDF)*`,
+    `🏠 *${propertyInfo.category}* — ${propertyInfo.city}/${propertyInfo.uf}${
+      propertyInfo.neighborhood ? ` (${propertyInfo.neighborhood})` : ''
+    }`,
+    `📍 ${propertyInfo.addressFull}`,
+    `💰 Oferta: *${formatCurrencyBRL(offerInfo.offerPrice)}* | Avaliação: ${formatCurrencyBRL(offerInfo.appraisalValue)}`,
+    offerInfo.regionalEstimatedValue
+      ? `📈 Mercado regional IA: *${formatCurrencyBRL(offerInfo.regionalEstimatedValue)}*`
+      : null,
+    baseSc ? `📊 Cenário Base: ROI *${baseSc.roi}%* | Lucro est. *${formatCurrencyBRL(baseSc.netProfit)}*` : null,
+    `🌐 Score de Localização: *${dossier.overallLocationScore}/100 (${dossier.overallVerdict})*`,
+    `🔗 Ver imóvel na plataforma: ${shareUrl}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function getLocationPdfFilename(property: any): string {
+  const { propertyInfo } = computePropertyViabilityForReport(property, null);
+  return `dossie-${propertyInfo.city}-${propertyInfo.neighborhood || propertyInfo.code}`;
 }
 
 export function openLocationFullReportPdf(
@@ -1091,12 +1125,29 @@ export function openLocationFullReportPdf(
   tenant: TenantConfig
 ): void {
   const html = buildLocationFullReportHtml(property, dossier, tenant);
-  const win = window.open('', '_blank', 'width=1080,height=820');
-  if (!win) {
-    window.alert('Libere pop-ups no navegador para gerar e imprimir o Relatório Completo (PDF).');
-    return;
-  }
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
+  const shareText = buildLocationWhatsAppSummary(property, dossier, tenant);
+  openCleanHtmlPreview(html, shareText);
+}
+
+export async function downloadAndOpenLocationFullReportPdf(
+  property: any,
+  dossier: LocationAiDossier,
+  tenant: TenantConfig
+) {
+  const html = buildLocationFullReportHtml(property, dossier, tenant);
+  return downloadAndOpenPdfFromHtml(html, getLocationPdfFilename(property));
+}
+
+export async function shareLocationFullReportPdfOnWhatsApp(
+  property: any,
+  dossier: LocationAiDossier,
+  tenant: TenantConfig
+) {
+  const html = buildLocationFullReportHtml(property, dossier, tenant);
+  const shareText = buildLocationWhatsAppSummary(property, dossier, tenant);
+  return sharePdfViaWhatsApp({
+    html,
+    filename: getLocationPdfFilename(property),
+    shareText,
+  });
 }

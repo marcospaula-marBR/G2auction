@@ -20,6 +20,8 @@ import {
   History,
   Car,
   Layers,
+  Download,
+  MessageCircle,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -33,6 +35,7 @@ import {
 } from 'recharts';
 import { useTenant } from '../config/tenant';
 import { useAuth } from '../config/auth';
+import { useFavorites } from '../config/favorites';
 import { formatCurrencyBRL } from '../utils/financial';
 import {
   generateAiInvestmentReport,
@@ -44,7 +47,11 @@ import {
   type AiInvestmentReport,
   type SavedAiReportRecord,
 } from '../utils/aiInvestmentReportService';
-import { openAiInvestmentReportPdf } from '../utils/aiReportPdfExporter';
+import {
+  openAiInvestmentReportPdf,
+  downloadAndOpenAiReportPdf,
+  shareAiReportPdfOnWhatsApp,
+} from '../utils/aiReportPdfExporter';
 import { buildPropertyPortalLinks } from '../utils/portalLinksHelper';
 
 interface AiInvestmentReportModalProps {
@@ -67,6 +74,18 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
 }) => {
   const { tenant, refreshTenantFromDb } = useTenant();
   const { user } = useAuth();
+  const { favorites } = useFavorites();
+
+  const favoriteKeys = useMemo(() => {
+    const s = new Set<string>();
+    for (const f of favorites) {
+      s.add(`${String(f.source || 'CAIXA').toUpperCase()}::${String(f.source_property_id || f.property_id || '')}`);
+    }
+    return s;
+  }, [favorites]);
+
+  const [pdfBusy, setPdfBusy] = useState<'download' | 'whatsapp' | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<ModalTab>(selectedProperties.length > 0 ? 'setup' : 'history');
   const [strategy, setStrategy] = useState<AiReportStrategy>('FLIPPING');
@@ -479,17 +498,78 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => openAiInvestmentReportPdf(activeReport, tenant)}
-                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs flex items-center gap-1.5 shadow-sm"
+                    disabled={pdfBusy !== null}
+                    onClick={async () => {
+                      setPdfBusy('download');
+                      setPdfNotice(null);
+                      try {
+                        const res = await downloadAndOpenAiReportPdf(activeReport, tenant, favoriteKeys);
+                        setPdfNotice(
+                          res.opened
+                            ? `PDF "${res.filename}" baixado e aberto em nova aba!`
+                            : `PDF "${res.filename}" baixado no dispositivo.`
+                        );
+                      } catch (err: any) {
+                        setPdfNotice(err?.message || 'Erro ao gerar PDF.');
+                      } finally {
+                        setPdfBusy(null);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs flex items-center gap-1.5 shadow-sm disabled:opacity-60"
                   >
-                    <Printer className="w-3.5 h-3.5 text-orange-400" />
-                    <span>Exportar PDF White-Label</span>
+                    {pdfBusy === 'download' ? <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-400" /> : <Download className="w-3.5 h-3.5 text-orange-400" />}
+                    <span>{pdfBusy === 'download' ? 'Gerando PDF...' : 'Baixar e Abrir PDF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={pdfBusy !== null}
+                    onClick={async () => {
+                      setPdfBusy('whatsapp');
+                      setPdfNotice(null);
+                      try {
+                        const res = await shareAiReportPdfOnWhatsApp(activeReport, tenant, favoriteKeys);
+                        if (res.ok) {
+                          setPdfNotice(
+                            res.method === 'native_file_share'
+                              ? `PDF "${res.filename}" enviado via WhatsApp!`
+                              : `PDF "${res.filename}" baixado e WhatsApp aberto — anexe o arquivo na conversa.`
+                          );
+                        }
+                      } catch (err: any) {
+                        setPdfNotice(err?.message || 'Erro ao enviar PDF para WhatsApp.');
+                      } finally {
+                        setPdfBusy(null);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-sm disabled:opacity-60"
+                  >
+                    {pdfBusy === 'whatsapp' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <MessageCircle className="w-3.5 h-3.5" />}
+                    <span>{pdfBusy === 'whatsapp' ? 'Preparando...' : 'Enviar PDF WhatsApp'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openAiInvestmentReportPdf(activeReport, tenant, favoriteKeys)}
+                    className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1"
+                    title="Visualizar para impressão"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
+
+              {pdfNotice && (
+                <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl px-4 py-2.5 font-bold flex items-center justify-between gap-2 text-xs">
+                  <span>{pdfNotice}</span>
+                  <button type="button" onClick={() => setPdfNotice(null)} className="text-emerald-700 font-black">
+                    ✕
+                  </button>
+                </div>
+              )}
 
               {/* Sumário Executivo */}
               <div
@@ -1079,11 +1159,21 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                         </button>
                         <button
                           type="button"
-                          onClick={() => openAiInvestmentReportPdf(item.report_payload, tenant)}
+                          onClick={() => downloadAndOpenAiReportPdf(item.report_payload, tenant, favoriteKeys)}
                           className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1"
+                          title="Baixar e abrir PDF"
                         >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>PDF</span>
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Baixar PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => shareAiReportPdfOnWhatsApp(item.report_payload, tenant, favoriteKeys)}
+                          className="px-2.5 py-1.5 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-bold text-xs flex items-center gap-1"
+                          title="Enviar PDF no WhatsApp"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>WhatsApp</span>
                         </button>
                         <button
                           type="button"

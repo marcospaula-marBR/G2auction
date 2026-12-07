@@ -4,6 +4,12 @@ import { formatCurrencyBRL } from './financial';
 import type { OfficialBcbRates } from './bcbRatesService';
 import type { CapitalCall } from './investorService';
 import {
+  downloadAndOpenPdfFromHtml,
+  openCleanHtmlPreview,
+  sharePdfViaWhatsApp,
+} from './pdfDelivery';
+import { buildTenantAccessUrl } from './tenantBilling';
+import {
   computeOwnershipPct,
   computeProRataAmount,
   convertQuotasToBrl,
@@ -21,7 +27,7 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function openInvestorDossierPdf(params: {
+export interface InvestorDossierPdfParams {
   tenant: TenantConfig;
   investorName: string;
   investorEmail: string;
@@ -31,7 +37,9 @@ export function openInvestorDossierPdf(params: {
   intents: QuotaSubscriptionIntent[];
   capitalCalls: CapitalCall[];
   bcbRates: OfficialBcbRates | null;
-}) {
+}
+
+export function buildInvestorDossierHtml(params: InvestorDossierPdfParams): string {
   const {
     tenant,
     investorName,
@@ -138,7 +146,7 @@ export function openInvestorDossierPdf(params: {
         .join('')
     : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:14px;">Sem eventos registrados no livro-razão.</td></tr>`;
 
-  const html = `<!doctype html>
+  return `<!doctype html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
@@ -222,18 +230,39 @@ export function openInvestorDossierPdf(params: {
   <div class="footer">
     <strong>Governança & Imposto de Renda:</strong> Documento emitido automaticamente para conferência privada de cotistas (SCP/SPE). Ganhos de capital auferidos na liquidação/venda estão sujeitos à alíquota vigente de IR (referência 15% PF) e devem ser confrontados com o Informe de Rendimentos anual. Taxa de performance incide somente na liquidação efetiva sobre o retorno excedente ao benchmark contratado.
   </div>
-  <script>
-    window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 250); });
-  </script>
 </body>
 </html>`;
+}
 
-  const win = window.open('', '_blank', 'width=980,height=760');
-  if (!win) {
-    window.alert('Libere pop-ups para gerar e imprimir o Dossiê PDF do Investidor.');
-    return;
-  }
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
+function buildInvestorWhatsAppSummary(params: InvestorDossierPdfParams): string {
+  const totalNav = params.vehicles.reduce((acc, v) => {
+    const q = params.quotasByVehicle[v.id] || 0;
+    return acc + convertQuotasToBrl(q, v.current_nav_per_quota);
+  }, 0);
+  const accessUrl = buildTenantAccessUrl(params.tenant.slug, params.tenant.customDomain);
+  return [
+    `*${params.tenant.brandName} — Dossiê do Cotista (PDF)*`,
+    `👤 Investidor: *${params.investorName}*`,
+    `💼 Patrimônio atual (NAV): *${formatCurrencyBRL(totalNav)}*`,
+    `🔗 Área do Investidor: ${accessUrl}`,
+  ].join('\n');
+}
+
+export function openInvestorDossierPdf(params: InvestorDossierPdfParams): void {
+  const html = buildInvestorDossierHtml(params);
+  openCleanHtmlPreview(html, buildInvestorWhatsAppSummary(params));
+}
+
+export async function downloadAndOpenInvestorDossierPdf(params: InvestorDossierPdfParams) {
+  const html = buildInvestorDossierHtml(params);
+  return downloadAndOpenPdfFromHtml(html, `dossie-cotista-${params.investorName}`);
+}
+
+export async function shareInvestorDossierPdfOnWhatsApp(params: InvestorDossierPdfParams) {
+  const html = buildInvestorDossierHtml(params);
+  return sharePdfViaWhatsApp({
+    html,
+    filename: `dossie-cotista-${params.investorName}`,
+    shareText: buildInvestorWhatsAppSummary(params),
+  });
 }

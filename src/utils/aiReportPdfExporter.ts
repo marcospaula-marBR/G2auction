@@ -2,6 +2,12 @@ import type { TenantConfig } from '../config/tenant';
 import { getTenantIconUrl } from './brandingIcons';
 import { formatCurrencyBRL } from './financial';
 import type { AiInvestmentReport } from './aiInvestmentReportService';
+import {
+  downloadAndOpenPdfFromHtml,
+  openCleanHtmlPreview,
+  sharePdfViaWhatsApp,
+} from './pdfDelivery';
+import { buildTenantAccessUrl } from './tenantBilling';
 
 function escapeHtml(text: unknown): string {
   return String(text ?? '')
@@ -21,7 +27,18 @@ function verdictBadgeHtml(verdict: string): string {
   return '<span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:2px 8px;border-radius:999px;font-weight:800;font-size:9px;">ESTUDAR COM RESSALVAS</span>';
 }
 
-export function openAiInvestmentReportPdf(report: AiInvestmentReport, tenant: TenantConfig): void {
+function originBadgeHtml(isFavorite: boolean): string {
+  if (isFavorite) {
+    return '<span style="background:#ffe4e6;color:#9f1239;border:1px solid #fecdd3;padding:2px 7px;border-radius:999px;font-weight:800;font-size:8.5px;display:inline-block;margin-left:4px;">Favoritado</span>';
+  }
+  return '<span style="background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;padding:2px 7px;border-radius:999px;font-weight:800;font-size:8.5px;display:inline-block;margin-left:4px;">Selecionado (não favoritado)</span>';
+}
+
+export function buildAiInvestmentReportHtml(
+  report: AiInvestmentReport,
+  tenant: TenantConfig,
+  favoriteKeys?: Set<string>
+): string {
   const logoSrc =
     tenant.showLogo && tenant.logoUrl
       ? tenant.logoUrl.startsWith('/')
@@ -39,11 +56,14 @@ export function openAiInvestmentReportPdf(report: AiInvestmentReport, tenant: Te
   const summaryRows = report.properties
     .map((p) => {
       const base = p.financial.scenarios.base;
+      const favKey = `${String(p.source || 'CAIXA').toUpperCase()}::${String(p.sourcePropertyId || p.propertyId || '').replace(/^G2-/i, '')}`;
+      const isFav = favoriteKeys ? favoriteKeys.has(favKey) : false;
+      const originTag = favoriteKeys ? originBadgeHtml(isFav) : '';
       return `
       <tr>
         <td><strong>#${p.rank}</strong></td>
         <td>
-          <strong>${escapeHtml(p.title)}</strong><br/>
+          <strong>${escapeHtml(p.title)}</strong>${originTag}<br/>
           <small style="color:#64748b">${escapeHtml(p.source)} · ${escapeHtml(p.city)}/${escapeHtml(p.state)}${
         p.neighborhood ? ` · ${escapeHtml(p.neighborhood)}` : ''
       }</small><br/>
@@ -87,11 +107,14 @@ export function openAiInvestmentReportPdf(report: AiInvestmentReport, tenant: Te
   const propertyDetailsHtml = report.properties
     .map((p) => {
       const { conservative, base, optimistic } = p.financial.scenarios;
+      const favKey = `${String(p.source || 'CAIXA').toUpperCase()}::${String(p.sourcePropertyId || p.propertyId || '').replace(/^G2-/i, '')}`;
+      const isFav = favoriteKeys ? favoriteKeys.has(favKey) : false;
+      const originTag = favoriteKeys ? originBadgeHtml(isFav) : '';
       return `
       <div class="card" style="page-break-inside:avoid;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:8px;">
           <div>
-            <div style="font-size:10px;color:#64748b;font-weight:700;">#${p.rank} · ${escapeHtml(p.source)} · ID ${escapeHtml(p.sourcePropertyId)}</div>
+            <div style="font-size:10px;color:#64748b;font-weight:700;">#${p.rank} · ${escapeHtml(p.source)} · ID ${escapeHtml(p.sourcePropertyId)}${originTag}</div>
             <strong style="font-size:13px;">${escapeHtml(p.title)}</strong>
             <div style="font-size:10px;color:#475569;">${escapeHtml(p.address || '')} · ${escapeHtml(p.city)}/${escapeHtml(p.state)}</div>
           </div>
@@ -206,7 +229,7 @@ export function openAiInvestmentReportPdf(report: AiInvestmentReport, tenant: Te
            .join('')}</ul>`
       : '';
 
-  const html = `<!doctype html>
+  return `<!doctype html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
@@ -298,18 +321,62 @@ export function openAiInvestmentReportPdf(report: AiInvestmentReport, tenant: Te
   <div class="footer">
     <strong>Aviso Técnico:</strong> Este relatório combina simulações financeiras determinísticas, indicadores oficiais (IBGE/BCB) e inteligência de mercado para apoio à decisão. Valide sempre a matrícula atualizada no CRI e o edital oficial antes de ofertar lances.
   </div>
-  <script>
-    window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 250); });
-  </script>
 </body>
 </html>`;
+}
 
-  const win = window.open('', '_blank', 'width=1024,height=780');
-  if (!win) {
-    window.alert('Libere pop-ups no navegador para gerar e imprimir o Relatório PDF.');
-    return;
-  }
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
+export function buildAiReportWhatsAppSummary(
+  report: AiInvestmentReport,
+  tenant: TenantConfig,
+  favoriteKeys?: Set<string>
+): string {
+  const baseUrl = buildTenantAccessUrl(tenant.slug, tenant.customDomain);
+  const topLines = report.properties.slice(0, 5).map((p) => {
+    const base = p.financial.scenarios.base;
+    const favKey = `${String(p.source || 'CAIXA').toUpperCase()}::${String(p.sourcePropertyId || p.propertyId || '').replace(/^G2-/i, '')}`;
+    const originTxt = favoriteKeys ? (favoriteKeys.has(favKey) ? 'Favoritado' : 'Selecionado') : '';
+    return `#${p.rank} *${p.city}/${p.state}*${originTxt ? ` (${originTxt})` : ''} — ${p.verdict} · ROI ${base.roiPct}% · Lance mín. ${formatCurrencyBRL(p.financial.effectiveBid)}`;
+  });
+
+  return [
+    `*${tenant.brandName} — Comitê IA Comparativo (PDF)*`,
+    `🏆 ${report.executiveSummary?.headline || 'Análise Comparativa de Imóveis'}`,
+    ...topLines,
+    `🔗 Acesse: ${baseUrl}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function openAiInvestmentReportPdf(
+  report: AiInvestmentReport,
+  tenant: TenantConfig,
+  favoriteKeys?: Set<string>
+): void {
+  const html = buildAiInvestmentReportHtml(report, tenant, favoriteKeys);
+  const shareText = buildAiReportWhatsAppSummary(report, tenant, favoriteKeys);
+  openCleanHtmlPreview(html, shareText);
+}
+
+export async function downloadAndOpenAiReportPdf(
+  report: AiInvestmentReport,
+  tenant: TenantConfig,
+  favoriteKeys?: Set<string>
+) {
+  const html = buildAiInvestmentReportHtml(report, tenant, favoriteKeys);
+  return downloadAndOpenPdfFromHtml(html, `relatorio-comparativo-ia-${tenant.slug}`);
+}
+
+export async function shareAiReportPdfOnWhatsApp(
+  report: AiInvestmentReport,
+  tenant: TenantConfig,
+  favoriteKeys?: Set<string>
+) {
+  const html = buildAiInvestmentReportHtml(report, tenant, favoriteKeys);
+  const shareText = buildAiReportWhatsAppSummary(report, tenant, favoriteKeys);
+  return sharePdfViaWhatsApp({
+    html,
+    filename: `relatorio-comparativo-ia-${tenant.slug}`,
+    shareText,
+  });
 }

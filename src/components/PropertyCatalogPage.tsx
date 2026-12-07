@@ -28,9 +28,15 @@ import {
   Car,
   Layers,
   Globe,
+  Share2,
+  MessageCircle,
+  Copy,
+  ClipboardList,
 } from 'lucide-react';
 
 import {
+  supabase,
+  CATALOG_LEAN_COLUMNS,
   queryPropertiesFromSupabase,
   fetchDistinctStatesFromSupabase,
   fetchDistinctCitiesByStateFromSupabase,
@@ -67,12 +73,14 @@ import { BancosAdminPage } from './BancosAdminPage';
 import { ManualSyncModal } from './ManualSyncModal';
 import { AiInvestmentReportModal } from './AiInvestmentReportModal';
 import { LocationIntelligenceModal } from './LocationIntelligenceModal';
+import { CuratedSelectionReportModal } from './CuratedSelectionReportModal';
 import { PropertyMap } from './PropertyMap';
 import { useTenant } from '../config/tenant';
 import { useAuth } from '../config/auth';
 import { useFavorites } from '../config/favorites';
 import { fetchFreshFavoriteProperties, getFavoritePropertyKey } from '../utils/favoritesService';
 import { buildPropertyPortalLinks } from '../utils/portalLinksHelper';
+import { buildPropertyWhatsAppUrl, copyPropertyShareLink } from '../utils/propertyShare';
 
 function sortAndFilterFavoriteItems(
   items: any[],
@@ -163,6 +171,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
   const [isManualSyncOpen, setIsManualSyncOpen] = useState<boolean>(false);
   const [selectedForAiReport, setSelectedForAiReport] = useState<any[]>([]);
   const [isAiReportModalOpen, setIsAiReportModalOpen] = useState<boolean>(false);
+  const [isCuratedReportOpen, setIsCuratedReportOpen] = useState<boolean>(false);
+  const [openShareKey, setOpenShareKey] = useState<string | null>(null);
+  const [copiedShareKey, setCopiedShareKey] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'grid' | 'split' | 'map'>('grid');
   const [activeMapLayer, setActiveMapLayer] = useState<'default' | 'price' | 'flood' | 'safety' | 'noise' | '3d'>('default');
   const [isAdvancedFiltersOpen, setIsAdvancedFiltersOpen] = useState<boolean>(false);
@@ -259,6 +270,31 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
       setAvailableModalities(mods);
     }
     loadInitialOptions();
+  }, []);
+
+  // Deep-link de compartilhamento (?imovel=<id>): abre automaticamente o imóvel compartilhado
+  useEffect(() => {
+    if (typeof window === 'undefined' || !supabase) return;
+    const imovelParam = new URLSearchParams(window.location.search).get('imovel')?.trim();
+    if (!imovelParam) return;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(imovelParam);
+    const col = isUuid ? 'id' : 'source_property_id';
+    supabase
+      .from('properties')
+      .select(CATALOG_LEAN_COLUMNS)
+      .eq(col, imovelParam)
+      .limit(1)
+      .maybeSingle()
+      .then(
+        ({ data }) => {
+          if (data) {
+            setSelectedDetailProperty(data);
+          }
+        },
+        () => {
+          // ignora link inválido silenciosamente
+        }
+      );
   }, []);
 
   // Carregar cidades dependentes sempre que o estado selecionado mudar (Seção 20)
@@ -1353,6 +1389,18 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto justify-between md:justify-end">
+          {(favoritesCount > 0 || selectedForAiReport.length > 0) && (
+            <button
+              type="button"
+              onClick={() => setIsCuratedReportOpen(true)}
+              className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-black text-xs flex items-center gap-1.5 transition-colors"
+              title="Gerar PDF consolidado e enviar no WhatsApp destacando favoritados e selecionados"
+            >
+              <ClipboardList className="w-3.5 h-3.5 text-rose-600" />
+              <span>Relatório Fav. &amp; Selec.</span>
+            </button>
+          )}
+
           {/* Toggle Lista / Mapa+Lista / Mapa */}
           {tenant.features.map && (
             <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
@@ -1575,6 +1623,67 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                     <div className="absolute bottom-2 right-2 bg-slate-900/85 text-orange-400 text-[10px] font-mono font-bold px-2 py-0.5 rounded-lg backdrop-blur-xs border border-slate-700/50">
                       ID: {formatStandardPropertyId(prop.source, prop.source_property_id || prop.id, prop)}
                     </div>
+
+                    {/* Botão Compartilhar (WhatsApp + Link direto do imóvel) */}
+                    {(() => {
+                      const shareKey = getPropSelectionKey(prop);
+                      const isShareOpen = openShareKey === shareKey;
+                      const isCopied = copiedShareKey === shareKey;
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenShareKey((prev) => (prev === shareKey ? null : shareKey));
+                            }}
+                            title="Compartilhar imóvel (WhatsApp ou Link)"
+                            aria-label="Compartilhar imóvel"
+                            className={`absolute top-3 right-14 z-10 w-9 h-9 rounded-full flex items-center justify-center transition-all active:scale-90 ${
+                              isShareOpen
+                                ? 'bg-emerald-600 text-white shadow-lg ring-2 ring-white/80'
+                                : 'bg-slate-900/65 hover:bg-slate-900/85 text-white border border-white/25 backdrop-blur-xs'
+                            }`}
+                          >
+                            <Share2 className="w-4 h-4" />
+                          </button>
+
+                          {isShareOpen && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute top-14 right-3 z-20 w-52 bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 space-y-1 text-xs animate-in fade-in"
+                            >
+                              <a
+                                href={buildPropertyWhatsAppUrl(prop, tenant)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => setOpenShareKey(null)}
+                                className="w-full px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-bold flex items-center gap-2 transition-colors"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span>Enviar no WhatsApp</span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await copyPropertyShareLink(prop, tenant);
+                                  setCopiedShareKey(shareKey);
+                                  window.setTimeout(() => setCopiedShareKey(null), 2200);
+                                }}
+                                className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold flex items-center gap-2 transition-colors text-left"
+                              >
+                                {isCopied ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                )}
+                                <span>{isCopied ? 'Link copiado!' : 'Copiar link do imóvel'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
 
                     {/* Botão Favoritar */}
                     <button
@@ -2546,12 +2655,46 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
 
             {/* Rodapé do Modal */}
             <div className="p-6 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <button
-                onClick={() => setSelectedDetailProperty(null)}
-                className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs px-6 py-3 rounded-2xl"
-              >
-                Fechar
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setSelectedDetailProperty(null)}
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs px-5 py-3 rounded-2xl"
+                >
+                  Fechar
+                </button>
+
+                <a
+                  href={buildPropertyWhatsAppUrl(selectedDetailProperty, tenant)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-black text-xs px-4 py-3 rounded-2xl inline-flex items-center gap-1.5 shadow-xs"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Compartilhar WhatsApp</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const key = getPropSelectionKey(selectedDetailProperty);
+                    await copyPropertyShareLink(selectedDetailProperty, tenant);
+                    setCopiedShareKey(key);
+                    window.setTimeout(() => setCopiedShareKey(null), 2200);
+                  }}
+                  className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs px-4 py-3 rounded-2xl inline-flex items-center gap-1.5"
+                >
+                  {copiedShareKey === getPropSelectionKey(selectedDetailProperty) ? (
+                    <Check className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-4 h-4 text-slate-500" />
+                  )}
+                  <span>
+                    {copiedShareKey === getPropSelectionKey(selectedDetailProperty)
+                      ? 'Link Copiado!'
+                      : 'Copiar Link'}
+                  </span>
+                </button>
+              </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 {onOpenJourney && (
@@ -2641,7 +2784,16 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsCuratedReportOpen(true)}
+              className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5"
+              title="Consolidar favoritos + selecionados em PDF ou WhatsApp"
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>Fav. &amp; Selec. (PDF)</span>
+            </button>
             <button
               type="button"
               onClick={() => setSelectedForAiReport([])}
@@ -2703,6 +2855,18 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           )
         }
         onClearSelection={() => setSelectedForAiReport([])}
+      />
+
+      {/* Modal Consolidado: Favoritos & Selecionados (PDF + WhatsApp) */}
+      <CuratedSelectionReportModal
+        isOpen={isCuratedReportOpen}
+        onClose={() => setIsCuratedReportOpen(false)}
+        selectedProperties={selectedForAiReport}
+        onOpenAiCommittee={(propsForAi) => {
+          setSelectedForAiReport(propsForAi);
+          setIsAiReportModalOpen(true);
+        }}
+        onSelectDetail={(p) => setSelectedDetailProperty(p)}
       />
 
       {/* Modal de Raio-X Local IA (Liquidez, Enchentes, Energia, Segurança e Infraestrutura) */}
