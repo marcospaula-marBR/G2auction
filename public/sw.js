@@ -1,5 +1,5 @@
 /* Service Worker para PWA instalável, controle de atualização e Web Push Notifications */
-const SW_VERSION = 'v3.39.1';
+const SW_VERSION = 'v3.39.2';
 
 self.addEventListener('install', () => {
   // Não força skipWaiting() automático para permitir sinalização e atualização controlada pela UI

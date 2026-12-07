@@ -51,9 +51,9 @@ import {
   type UserRadarProfile,
 } from './utils/radarMatchEngine';
 import { validateShareToken, type ShareTokenValidationResult } from './utils/shareTokensService';
-import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles, Lock, Clock } from 'lucide-react';
+import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles, Lock, Clock, FileText } from 'lucide-react';
 
-const APP_VERSION = 'v3.39.1';
+const APP_VERSION = 'v3.39.2';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
@@ -690,6 +690,16 @@ function AppContent() {
               );
             })}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setLegalModalTab('terms')}
+            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 font-bold text-xs inline-flex items-center gap-1.5 flex-shrink-0 transition-colors"
+            title="Termos de Uso, Política de Privacidade (LGPD), DPA White-Label e Aviso de Risco"
+          >
+            <FileText className="w-3.5 h-3.5 text-slate-600" />
+            <span>Termos &amp; LGPD</span>
+          </button>
         </div>
       </nav>
 
@@ -941,6 +951,13 @@ function AppContent() {
               className="text-slate-600 hover:text-slate-900 font-bold underline"
             >
               Privacidade (LGPD)
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalTab('dpa')}
+              className="text-slate-600 hover:text-slate-900 font-bold underline"
+            >
+              White-Label (DPA)
             </button>
             <button
               type="button"

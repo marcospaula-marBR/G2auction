@@ -119,6 +119,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <a href="#faq" className="hover:text-slate-900 transition-colors">
               Dúvidas Frequentes
             </a>
+            {onOpenLegalDoc && (
+              <button
+                type="button"
+                onClick={() => onOpenLegalDoc('terms')}
+                className="hover:text-slate-900 transition-colors cursor-pointer"
+              >
+                Termos &amp; LGPD
+              </button>
+            )}
           </nav>
 
           <div className="flex items-center gap-2">
