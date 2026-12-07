@@ -15,6 +15,7 @@ import { AuthModal } from './components/AuthModal';
 import { RadarIAModal } from './components/RadarIAModal';
 import { LocationIntelligenceModal } from './components/LocationIntelligenceModal';
 import { TenantBillingBanner, TenantBlockedScreen } from './components/TenantBillingGate';
+import { LandingPage } from './components/LandingPage';
 import { TenantProvider, useTenant } from './config/tenant';
 import { evaluateTenantAccess } from './utils/tenantBilling';
 import { AuthProvider, useAuth } from './config/auth';
@@ -49,7 +50,7 @@ import {
 } from './utils/radarMatchEngine';
 import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles } from 'lucide-react';
 
-const APP_VERSION = 'v3.33.0';
+const APP_VERSION = 'v3.34.0';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
@@ -128,6 +129,33 @@ function AppContent() {
     }
     loadInitialSample();
   }, []);
+
+  const [isLandingOpen, setIsLandingOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const sp = new URLSearchParams(window.location.search);
+    return (
+      sp.get('planos') === '1' ||
+      sp.get('lp') === '1' ||
+      window.location.hash === '#planos'
+    );
+  });
+
+  const handleCloseLanding = () => {
+    setIsLandingOpen(false);
+    if (typeof window !== 'undefined') {
+      try {
+        const u = new URL(window.location.href);
+        if (u.searchParams.has('planos') || u.searchParams.has('lp') || u.hash === '#planos') {
+          u.searchParams.delete('planos');
+          u.searchParams.delete('lp');
+          if (u.hash === '#planos') u.hash = '';
+          window.history.replaceState({}, '', u.toString());
+        }
+      } catch {
+        // ignore URL cleanup error
+      }
+    }
+  };
 
   const [isIntroVisible, setIsIntroVisible] = useState<boolean>(() => {
     if (!tenant.showIntroSplash) return false;
@@ -307,6 +335,18 @@ function AppContent() {
     }
   }, [authNotice, user?.accountRole, tenant.features.partners]);
 
+  if (isLandingOpen) {
+    return (
+      <>
+        <LandingPage
+          onEnterApp={handleCloseLanding}
+          onOpenAuth={() => setIsAuthOpen(true)}
+        />
+        <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
+      </>
+    );
+  }
+
   if (tenantAccess.isBlocked && !adminBillingBypass) {
     return (
       <>
@@ -314,6 +354,7 @@ function AppContent() {
           isManager={Boolean(user?.isManager)}
           onBypassForAdmin={() => setAdminBillingBypass(true)}
           onOpenAuth={() => setIsAuthOpen(true)}
+          onOpenPlans={() => setIsLandingOpen(true)}
         />
         <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
       </>
@@ -344,6 +385,7 @@ function AppContent() {
       <Header
         onOpenCopilot={() => setIsCopilotOpen(true)}
         onOpenWhiteLabel={() => setIsWhiteLabelOpen(true)}
+        onOpenPlans={() => setIsLandingOpen(true)}
         onOpenRadar={() => setIsRadarOpen(true)}
         onOpenAuth={() => setIsAuthOpen(true)}
         canInstallPwa={Boolean(deferredPrompt)}
@@ -356,7 +398,7 @@ function AppContent() {
         version={APP_VERSION}
       />
 
-      <TenantBillingBanner />
+      <TenantBillingBanner onOpenPlans={() => setIsLandingOpen(true)} />
 
       {pwaUpdate?.available && (
         <div className="bg-emerald-700 text-white px-4 py-2.5 border-b border-emerald-800 shadow-xs">
@@ -503,6 +545,8 @@ function AppContent() {
               setSelectedProperty(prop);
               setIsMaxBidOpen(true);
             }}
+            onOpenPlans={() => setIsLandingOpen(true)}
+            onOpenAuth={() => setIsAuthOpen(true)}
           />
         )}
 
@@ -657,9 +701,18 @@ function AppContent() {
             <span>{tenant.brandName}</span>
             <span className="text-slate-400 font-normal">— {tenant.tagline}</span>
           </div>
-          <p>
-            © {new Date().getFullYear()} {tenant.brandName} ({APP_VERSION}). Plataforma de Leilões Imobiliários.
-          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => setIsLandingOpen(true)}
+              className="text-sky-700 hover:text-sky-900 font-bold underline"
+            >
+              Planos &amp; White-Label
+            </button>
+            <p>
+              © {new Date().getFullYear()} {tenant.brandName} ({APP_VERSION}). Plataforma de Leilões Imobiliários.
+            </p>
+          </div>
         </div>
       </footer>
     </div>

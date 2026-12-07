@@ -721,7 +721,7 @@ async function syncCaixa(supabase, uf) {
         written: 0,
         removed: 0,
         sourceGeneratedAt: null,
-        message: `A CAIXA bloqueou a requisição do servidor em nuvem (HTTP ${resp.status} / WAF) para ${ufUpper}. Baixe o CSV oficial no seu navegador e importe abaixo.`,
+        message: `A CAIXA bloqueou a requisição do servidor em nuvem (HTTP ${resp.status} / WAF) para ${ufUpper}. Baixe o CSV oficial no seu navegador e importe no painel Importação Oficial CAIXA acima.`,
       };
     }
 
@@ -790,7 +790,7 @@ async function syncCaixa(supabase, uf) {
       written: 0,
       removed: 0,
       sourceGeneratedAt: null,
-      message: `Resposta inesperada da CAIXA para ${ufUpper} (possível bloqueio WAF). Baixe o CSV oficial pelo navegador e importe abaixo.`,
+      message: `Resposta inesperada da CAIXA para ${ufUpper} (possível bloqueio WAF). Baixe o CSV oficial pelo navegador e importe no painel Importação Oficial CAIXA acima.`,
     };
   }
 

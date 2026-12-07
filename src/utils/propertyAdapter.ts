@@ -26,6 +26,36 @@ const PROPERTY_TYPE_FALLBACK_IMAGES: Record<string, string[]> = {
   ],
 };
 
+export function resolvePropertyPhotoUrl(prop: any): string {
+  if (!prop || typeof prop !== 'object') return '';
+  const direct = String(prop.main_photo_url || '').trim();
+  if (/^https?:\/\//i.test(direct)) return direct;
+
+  const firstImg =
+    Array.isArray(prop.images) && prop.images.length > 0 ? String(prop.images[0] || '').trim() : '';
+
+  const srcUpper = String(prop.source || prop.sourceCode || prop.bankName || '').toUpperCase();
+  const sourceUrl = String(prop.source_url || prop.editalUrl || '');
+  const isCaixa = srcUpper.includes('CAIXA') || /caixa\.gov\.br/i.test(sourceUrl);
+
+  if (isCaixa) {
+    if (/^https?:\/\/[^/]*caixa\.gov\.br/i.test(firstImg)) return firstImg;
+    const hdn =
+      extractHdnImovelFromUrl(sourceUrl) ||
+      String(prop.source_property_id || prop.sourcePropertyId || prop.code || '').replace(
+        /^G2-/i,
+        ''
+      );
+    const digits = String(hdn || '').replace(/\D/g, '');
+    if (digits.length >= 6) {
+      return `https://venda-imoveis.caixa.gov.br/fotos/F${digits.padStart(13, '0')}21.jpg`;
+    }
+  }
+
+  if (/^https?:\/\//i.test(firstImg)) return firstImg;
+  return '';
+}
+
 /**
  * Converte um registro bruto do Supabase / CSV / Banco de Dados
  * para a interface Property completa que o Mapa 2D/3D e Descoberta utilizam.

@@ -41,11 +41,23 @@ interface StepLog {
   removed?: number;
 }
 
+export interface UnifiedSyncPanelProps {
+  defaultUf?: string;
+  embedded?: boolean;
+  isOpen?: boolean;
+  onClose?: () => void;
+  onSyncCompleted?: () => void;
+  onRefreshCatalog?: () => void;
+  onGoToCatalog?: () => void;
+}
+
 interface ManualSyncModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultUf?: string;
   onSyncCompleted?: () => void;
+  onRefreshCatalog?: () => void;
+  onGoToCatalog?: () => void;
 }
 
 const MAIN_UFS = ['SP', 'RJ', 'MG', 'PR', 'RS', 'SC'];
@@ -74,11 +86,14 @@ async function decodeCsvFileSmart(file: File): Promise<string> {
   return isoText;
 }
 
-export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
-  isOpen,
-  onClose,
+export const UnifiedSyncPanel: React.FC<UnifiedSyncPanelProps> = ({
   defaultUf = 'SP',
+  embedded = false,
+  isOpen = true,
+  onClose,
   onSyncCompleted,
+  onRefreshCatalog,
+  onGoToCatalog,
 }) => {
   const { tenant } = useTenant();
   const [ufScope, setUfScope] = useState<UfScope>('current');
@@ -103,19 +118,20 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
   const multiFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const effectivePreviewUf = ufScope === 'custom' ? customUf : defaultUf || 'SP';
+  const activeViewOpen = embedded || isOpen;
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!activeViewOpen) return;
     setCustomUf(defaultUf || 'SP');
     fetchLatestCaixaImportStatusByUf(defaultUf || 'SP').then(setLatestCaixaStatus);
-  }, [isOpen, defaultUf]);
+  }, [activeViewOpen, defaultUf]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!activeViewOpen) return;
     fetchLatestCaixaImportStatusByUf(effectivePreviewUf).then(setLatestCaixaStatus);
-  }, [isOpen, effectivePreviewUf]);
+  }, [activeViewOpen, effectivePreviewUf]);
 
-  if (!isOpen) return null;
+  if (!activeViewOpen) return null;
 
   const toggleBank = (id: SyncBankKey) => {
     if (isRunning || isUploadingCsv) return;
@@ -203,7 +219,7 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
                 state: 'captcha',
                 message:
                   data?.message ||
-                  'A CAIXA bloqueou a requisição em nuvem (HTTP 403 / WAF). Importe o CSV oficial abaixo.',
+                  'A CAIXA bloqueou a requisição em nuvem (HTTP 403 / WAF). Importe o CSV oficial no painel acima.',
                 written: 0,
                 removed: 0,
               });
@@ -257,14 +273,14 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
 
       setCaptchaBlockedUfs(blockedCaixaUfs);
       clearCatalogCaches();
-      onSyncCompleted?.();
+      (onRefreshCatalog || onSyncCompleted)?.();
       fetchLatestCaixaImportStatusByUf(effectivePreviewUf).then(setLatestCaixaStatus);
 
       setSummaryBanner({
         type: blockedCaixaUfs.length > 0 && !hasAnySuccess ? 'warning' : 'success',
         text: `Sincronização concluída: ${totalWritten.toLocaleString('pt-BR')} imóveis atualizados e ${totalRemoved.toLocaleString('pt-BR')} encerrados/deduplicados.${
           blockedCaixaUfs.length > 0
-            ? ` Atenção: CAIXA bloqueada pelo WAF no servidor em nuvem em ${blockedCaixaUfs.join(', ')} (use o Passo 1-2-3 CAIXA abaixo).`
+            ? ` Atenção: CAIXA bloqueada pelo WAF no servidor em nuvem em ${blockedCaixaUfs.join(', ')} (use o Passo 1-2-3 CAIXA acima).`
             : ''
         }`,
       });
@@ -300,7 +316,7 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
       if (!authHeaders.Authorization && !authHeaders['x-admin-secret']) {
         setShowSecretInput(true);
         throw new Error(
-          'Sessão administrativa necessária. Faça login como gestor da plataforma ou informe a Chave de Operador (ADMIN_SECRET_KEY) no campo abaixo.'
+          'Sessão administrativa necessária. Faça login como gestor da plataforma ou informe a Chave de Operador (ADMIN_SECRET_KEY) no botão "Chave Admin" acima.'
         );
       }
 
@@ -413,7 +429,7 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
 
       setCaptchaBlockedUfs((prev) => prev.filter((u) => !importedUfs.has(u)));
       clearCatalogCaches();
-      onSyncCompleted?.();
+      (onRefreshCatalog || onSyncCompleted)?.();
       fetchLatestCaixaImportStatusByUf(effectivePreviewUf).then(setLatestCaixaStatus);
 
       setSummaryBanner({
@@ -449,9 +465,14 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm p-3 sm:p-4 flex items-center justify-center overflow-y-auto">
-      <div className="bg-white w-full max-w-2xl rounded-3xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+  const innerContent = (
+      <div
+        className={
+          embedded
+            ? 'bg-white w-full rounded-3xl border border-slate-200 shadow-sm overflow-hidden flex flex-col'
+            : 'bg-white w-full max-w-2xl rounded-3xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]'
+        }
+      >
         {/* Header */}
         <div className="bg-slate-900 text-white px-6 py-5 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -463,25 +484,28 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-black tracking-tight">
-                Sincronização Administrativa da Base
+                Sincronização Unificada &amp; Importação Oficial CAIXA
               </h2>
               <p className="text-xs text-slate-300">
-                Atualize bancos em nuvem e importe listas oficiais da CAIXA (UF ou Brasil Geral) para todo o catálogo.
+                Área única para importar CSVs oficiais da CAIXA (UF ou Brasil Geral) e sincronizar demais bancos em nuvem.
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            disabled={isRunning || isUploadingCsv}
-            className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 disabled:opacity-50"
-            title="Fechar"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {!embedded && onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isRunning || isUploadingCsv}
+              className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 disabled:opacity-50"
+              title="Fechar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {/* Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 text-xs">
+        <div className={`p-5 sm:p-6 space-y-5 text-xs ${embedded ? '' : 'overflow-y-auto'}`}>
           {/* Painel Principal CAIXA: 3 Passos + Drag & Drop Multi-UF/Nacional */}
           <div className="bg-sky-50/80 border border-sky-200 rounded-2xl p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
@@ -492,7 +516,7 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
                     Importação Oficial CAIXA — Multi-UF ou Brasil Geral (Lista_imoveis_geral.csv)
                   </span>
                   <p className="text-[11px] text-sky-900 mt-0.5 leading-relaxed">
-                    A CAIXA exige sessão de navegador válida para gerar o CSV (links diretos costumam baixar HTML vazio). Siga os passos abaixo ou use a Extensão Admin / Script CLI:
+                    A CAIXA exige sessão de navegador válida para gerar o CSV. Esta tela permanece aberta enquanto você baixa o CSV em outra aba e envia os arquivos aqui:
                   </p>
                 </div>
               </div>
@@ -527,17 +551,28 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
                 rel="noopener noreferrer"
                 className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold shadow-xs"
               >
-                <span>1. Abrir Portal CAIXA</span>
+                <span>1. Baixar CSV na CAIXA (nova aba)</span>
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
               </a>
               <div className="px-3 py-2 rounded-xl bg-white border border-sky-200 text-slate-700 leading-snug">
                 <strong className="text-slate-900 block">2. Escolher UF ou Geral</strong>
-                Selecione um estado ou &ldquo;Todos os estados&rdquo; e baixe o CSV.
+                Baixe o CSV no site oficial — esta página não fecha nem sai daqui.
               </div>
-              <div className="px-3 py-2 rounded-xl bg-white border border-sky-200 text-slate-700 leading-snug">
-                <strong className="text-slate-900 block">3. Soltar abaixo</strong>
-                Validação automática anti-HTML e envio em lotes seguros.
-              </div>
+              <button
+                type="button"
+                disabled={isUploadingCsv || isRunning}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  multiFileInputRef.current?.click();
+                }}
+                className="px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-left leading-snug font-bold shadow-xs disabled:opacity-50"
+              >
+                <strong className="block">3. Selecionar CSV salvo</strong>
+                <span className="text-[10.5px] font-medium text-sky-100">
+                  Clique aqui ou solte na área tracejada abaixo.
+                </span>
+              </button>
             </div>
 
             {/* Zona Drag & Drop */}
@@ -554,7 +589,10 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
                   processCsvFilesUpload(e.dataTransfer.files);
                 }
               }}
-              onClick={() => !isUploadingCsv && !isRunning && multiFileInputRef.current?.click()}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!isUploadingCsv && !isRunning) multiFileInputRef.current?.click();
+              }}
               className={`border-2 border-dashed rounded-2xl p-4 text-center cursor-pointer transition-all ${
                 isDraggingCsv
                   ? 'border-sky-600 bg-sky-100/80'
@@ -567,6 +605,7 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
                 accept=".csv,text/csv"
                 multiple
                 className="hidden"
+                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
                   if (e.target.files?.length) {
                     processCsvFilesUpload(e.target.files);
@@ -582,7 +621,7 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
                 <div className="flex flex-col items-center gap-1 py-1">
                   <Upload className="w-5 h-5 text-sky-700" />
                   <span className="font-black text-slate-900">
-                    Arraste um ou mais CSVs da CAIXA aqui (ou clique para selecionar)
+                    Arraste um ou mais CSVs da CAIXA aqui (ou clique para selecionar no computador)
                   </span>
                   <span className="text-[10.5px] text-slate-500">
                     Aceita <code className="font-bold">Lista_imoveis_SP.csv</code>, múltiplas UFs ou{' '}
@@ -780,32 +819,49 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
 
           {summaryBanner && (
             <div
-              className={`p-3.5 rounded-2xl border font-bold flex items-start gap-2 ${
+              className={`p-3.5 rounded-2xl border font-bold flex flex-wrap items-center justify-between gap-3 ${
                 summaryBanner.type === 'success'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                   : 'bg-amber-50 border-amber-200 text-amber-900'
               }`}
             >
-              {summaryBanner.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2 flex-1 min-w-[200px]">
+                {summaryBanner.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                )}
+                <span>{summaryBanner.text}</span>
+              </div>
+              {summaryBanner.type === 'success' && onGoToCatalog && (
+                <button
+                  type="button"
+                  onClick={onGoToCatalog}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shrink-0"
+                >
+                  Ir para o Catálogo atualizado
+                </button>
               )}
-              <span>{summaryBanner.text}</span>
             </div>
           )}
         </div>
 
         {/* Footer */}
         <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isRunning || isUploadingCsv}
-            className="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs disabled:opacity-50"
-          >
-            Fechar
-          </button>
+          {!embedded && onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isRunning || isUploadingCsv}
+              className="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs disabled:opacity-50"
+            >
+              Fechar
+            </button>
+          ) : (
+            <span className="text-[11px] font-bold text-slate-500">
+              Você permanece nesta tela após importar ou sincronizar.
+            </span>
+          )}
 
           <button
             type="button"
@@ -830,6 +886,19 @@ export const ManualSyncModal: React.FC<ManualSyncModalProps> = ({
           </button>
         </div>
       </div>
+  );
+
+  if (embedded) {
+    return innerContent;
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm p-3 sm:p-4 flex items-center justify-center overflow-y-auto">
+      {innerContent}
     </div>
   );
 };
+
+export const ManualSyncModal: React.FC<ManualSyncModalProps> = (props) => (
+  <UnifiedSyncPanel {...props} embedded={false} />
+);

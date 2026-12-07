@@ -5,10 +5,16 @@ import {
   getAuctionValues,
   extractCleanPropertyAddress,
   extractPropertyGarageAndFloor,
+  formatAuctionPhaseForPdf,
 } from './propertyAuctionHelper';
+import { resolvePropertyPhotoUrl } from './propertyAdapter';
 import { getCaixaPropertyPageUrl } from './caixaEditalHelper';
 import { cleanCaixaAddressForMaps } from './addressSanitizer';
-import { buildPropertyShareUrl } from './propertyShare';
+import {
+  buildPdfOriginBannerHtml,
+  buildPlatformHomeUrl,
+  buildPropertyShareUrl,
+} from './propertyShare';
 import {
   downloadAndOpenPdfFromHtml,
   openCleanHtmlPreview,
@@ -135,6 +141,7 @@ export function buildCuratedSelectionReportHtml(
       const area = Number(p.private_area || p.total_area || p.land_area || 0) || 0;
       const addr = extractCleanPropertyAddress(p);
       const gf = extractPropertyGarageAndFloor(p);
+      const phase = formatAuctionPhaseForPdf(p);
 
       return `
         <tr>
@@ -142,7 +149,9 @@ export function buildCuratedSelectionReportHtml(
           <td>
             <strong>${escapeHtml(p.property_type || 'Imóvel')} — ${escapeHtml(p.city || '')}/${escapeHtml(p.state || '')}</strong><br/>
             <span style="color:#475569;font-size:9.5px;">${escapeHtml(addr)}${p.neighborhood ? ` · ${escapeHtml(p.neighborhood)}` : ''}</span><br/>
-            <small style="color:#64748b;">${escapeHtml(p.source || 'CAIXA')} · ID ${escapeHtml(p.source_property_id || p.id || '')}</small>
+            <small style="color:#64748b;">${escapeHtml(p.source || 'CAIXA')} · ID ${escapeHtml(p.source_property_id || p.id || '')}${
+        phase.isApplicable ? ` · <strong style="color:#0369a1;">${escapeHtml(phase.phaseLabel)}</strong>` : ''
+      }</small>
           </td>
           <td>${originPillHtml(item.origin)}</td>
           <td style="text-align:right"><strong>${minVal > 0 ? escapeHtml(formatCurrencyBRL(minVal)) : 'Sob Cons.'}</strong><br/><small style="color:#64748b;">Aval: ${appVal > 0 ? escapeHtml(formatCurrencyBRL(appVal)) : 'N/I'}</small></td>
@@ -172,14 +181,30 @@ export function buildCuratedSelectionReportHtml(
       const shareUrl = buildPropertyShareUrl(p, tenant);
       const mapsUrl = cleanCaixaAddressForMaps(p.address, p.city, p.state).googleMapsUrl;
       const bankUrl = p.source_url || getCaixaPropertyPageUrl(p);
+      const photoUrl = resolvePropertyPhotoUrl(p);
+      const phase = formatAuctionPhaseForPdf(p);
 
       return `
         <div class="card" style="page-break-inside:avoid;">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:6px;">
-            <div>
-              <div style="font-size:9.5px;color:#64748b;font-weight:700;">#${idx + 1} · ${escapeHtml(p.source || 'CAIXA')} · ID ${escapeHtml(p.source_property_id || p.id || '')}</div>
-              <strong style="font-size:12px;">${escapeHtml(p.property_type || 'Imóvel')} — ${escapeHtml(addr)}</strong>
-              <div style="font-size:10px;color:#475569;">${escapeHtml(p.neighborhood || 'Bairro N/I')} · ${escapeHtml(p.city || '')}/${escapeHtml(p.state || '')}</div>
+            <div style="display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1;">
+              ${
+                photoUrl
+                  ? `<img src="${escapeHtml(photoUrl)}" alt="Foto do imóvel" style="width:94px;height:70px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;flex-shrink:0;" />`
+                  : ''
+              }
+              <div style="min-width:0;">
+                <div style="font-size:9.5px;color:#64748b;font-weight:700;">#${idx + 1} · ${escapeHtml(p.source || 'CAIXA')} · ID ${escapeHtml(p.source_property_id || p.id || '')}</div>
+                <strong style="font-size:12px;">${escapeHtml(p.property_type || 'Imóvel')} — ${escapeHtml(addr)}</strong>
+                <div style="font-size:10px;color:#475569;">${escapeHtml(p.neighborhood || 'Bairro N/I')} · ${escapeHtml(p.city || '')}/${escapeHtml(p.state || '')}</div>
+                ${
+                  phase.isApplicable
+                    ? `<div style="margin-top:3px;font-size:9px;color:#075985;background:#e0f2fe;border:1px solid #bae6fd;border-radius:6px;padding:2px 7px;display:inline-block;font-weight:700;">Fase: ${escapeHtml(
+                        phase.phaseLabel
+                      )}${phase.scheduleDetail ? ` · ${escapeHtml(phase.scheduleDetail)}` : ''}</div>`
+                    : ''
+                }
+              </div>
             </div>
             <div>${originPillHtml(item.origin)}</div>
           </div>
@@ -289,6 +314,8 @@ export function buildCuratedSelectionReportHtml(
   <h2>Fichas Rápidas &amp; Links Diretos</h2>
   ${detailCards}
 
+  ${buildPdfOriginBannerHtml(tenant, { includePlansLink: true })}
+
   <div class="footer">
     <strong>${escapeHtml(tenant.brandName)}</strong> — Documento de curadoria de oportunidades em leilão. Valide matrícula e edital antes do lance.
   </div>
@@ -338,7 +365,9 @@ export async function downloadAndOpenCuratedReportPdf(
   tenant: TenantConfig
 ) {
   const html = buildCuratedSelectionReportHtml(items, tenant);
-  return downloadAndOpenPdfFromHtml(html, `favoritos-e-selecionados-${tenant.slug}`);
+  return downloadAndOpenPdfFromHtml(html, `favoritos-e-selecionados-${tenant.slug}`, {
+    originLinkUrl: buildPlatformHomeUrl(tenant),
+  });
 }
 
 export async function shareCuratedReportPdfOnWhatsApp(
@@ -350,5 +379,6 @@ export async function shareCuratedReportPdfOnWhatsApp(
     html,
     filename: `favoritos-e-selecionados-${tenant.slug}`,
     shareText: buildCuratedWhatsAppSummary(items, tenant),
+    originLinkUrl: buildPlatformHomeUrl(tenant),
   });
 }

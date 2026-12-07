@@ -996,3 +996,124 @@ export function extractPropertyGarageAndFloor(prop: any): PropertyGarageAndFloor
   };
 }
 
+export interface AuctionPhasePdfInfo {
+  isApplicable: boolean;
+  phaseLabel: string;
+  scheduleDetail: string | null;
+  firstPriceValue: number | null;
+  secondPriceValue: number | null;
+  tone: 'amber' | 'sky' | 'emerald' | 'slate';
+}
+
+/**
+ * Determina a Fase do Leilão (1ª Praça, 2ª Praça Ativa, 2 Praças, Venda Online/Compra Direta)
+ * e datas formatadas para exibição limpa nos relatórios em PDF.
+ */
+export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
+  if (!prop || typeof prop !== 'object') {
+    return {
+      isApplicable: false,
+      phaseLabel: '',
+      scheduleDetail: null,
+      firstPriceValue: null,
+      secondPriceValue: null,
+      tone: 'slate',
+    };
+  }
+
+  const av = getAuctionValues(prop);
+  const modRaw = String(prop.sale_modality || prop.acquisitionType || '').trim();
+  const modLower = modRaw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  const d1 = av.formattedFirstAuctionDate || null;
+  const d2 = av.formattedSecondAuctionDate || null;
+  const dMain = av.formattedMainAuctionDate || null;
+
+  if (av.hasBoth) {
+    if (av.firstAuctionExpired) {
+      return {
+        isApplicable: true,
+        phaseLabel: '2º Leilão Ativo (1ª Praça encerrada)',
+        scheduleDetail: d2
+          ? `2ª Praça até ${d2}`
+          : dMain
+          ? `Data ativa: ${dMain}`
+          : null,
+        firstPriceValue: av.firstAuctionValue,
+        secondPriceValue: av.secondAuctionValue,
+        tone: 'amber',
+      };
+    }
+
+    const dates: string[] = [];
+    if (d1) dates.push(`1º Leilão: ${d1}`);
+    if (d2) dates.push(`2º Leilão: ${d2}`);
+    if (dates.length === 0 && dMain) dates.push(`Prazo: ${dMain}`);
+
+    return {
+      isApplicable: true,
+      phaseLabel: d1 && !d2 ? '1º Leilão (com 2ª Praça prevista)' : 'Leilão em 2 Praças (1º e 2º Leilão)',
+      scheduleDetail: dates.length > 0 ? dates.join(' · ') : null,
+      firstPriceValue: av.firstAuctionValue,
+      secondPriceValue: av.secondAuctionValue,
+      tone: 'sky',
+    };
+  }
+
+  if (d2 || /2[º°o]?\s*(leilao|praca)/i.test(modLower)) {
+    return {
+      isApplicable: true,
+      phaseLabel: '2º Leilão',
+      scheduleDetail: d2 ? `Data: ${d2}` : dMain ? `Data: ${dMain}` : null,
+      firstPriceValue: av.firstAuctionValue,
+      secondPriceValue: av.secondAuctionValue,
+      tone: 'amber',
+    };
+  }
+
+  if (d1 || /1[º°o]?\s*(leilao|praca)/i.test(modLower)) {
+    return {
+      isApplicable: true,
+      phaseLabel: '1º Leilão',
+      scheduleDetail: d1 ? `Data: ${d1}` : dMain ? `Data: ${dMain}` : null,
+      firstPriceValue: av.firstAuctionValue,
+      secondPriceValue: av.secondAuctionValue,
+      tone: 'sky',
+    };
+  }
+
+  if (/(venda\s+direta|compra\s+direta|venda\s+online|licitacao\s+aberta|leilao\s+sfi|leilao\s+judicial|leilao\s+unico|unico)/i.test(modLower)) {
+    return {
+      isApplicable: true,
+      phaseLabel: modRaw || 'Venda Online / Edital',
+      scheduleDetail: dMain ? `Prazo: ${dMain}` : null,
+      firstPriceValue: av.firstAuctionValue,
+      secondPriceValue: av.secondAuctionValue,
+      tone: /direta|online/i.test(modLower) ? 'emerald' : 'slate',
+    };
+  }
+
+  if (dMain) {
+    return {
+      isApplicable: true,
+      phaseLabel: modRaw || 'Praça Única / Edital',
+      scheduleDetail: `Data do leilão: ${dMain}`,
+      firstPriceValue: av.firstAuctionValue,
+      secondPriceValue: av.secondAuctionValue,
+      tone: 'sky',
+    };
+  }
+
+  return {
+    isApplicable: false,
+    phaseLabel: modRaw || '',
+    scheduleDetail: null,
+    firstPriceValue: av.firstAuctionValue,
+    secondPriceValue: av.secondAuctionValue,
+    tone: 'slate',
+  };
+}
+

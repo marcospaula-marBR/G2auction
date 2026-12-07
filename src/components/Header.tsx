@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Bell, Palette, ShieldCheck, Building2, LogIn, LogOut, Download, Briefcase, RefreshCw } from 'lucide-react';
+import { Bot, Bell, Palette, ShieldCheck, Building2, LogIn, LogOut, Download, Briefcase, RefreshCw, CreditCard } from 'lucide-react';
 import { useTenant } from '../config/tenant';
 import { useAuth } from '../config/auth';
 import type { UserProfile } from '../types/auction';
@@ -9,6 +9,7 @@ interface HeaderProps {
   setUserProfile?: (profile: UserProfile) => void;
   onOpenCopilot: () => void;
   onOpenWhiteLabel: () => void;
+  onOpenPlans?: () => void;
   onOpenRadar: () => void;
   onOpenAuth: () => void;
   canInstallPwa?: boolean;
@@ -24,6 +25,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   onOpenCopilot,
   onOpenWhiteLabel,
+  onOpenPlans,
   onOpenRadar,
   onOpenAuth,
   canInstallPwa,
@@ -33,7 +35,7 @@ export const Header: React.FC<HeaderProps> = ({
   onApplyUpdate,
   onCheckForUpdate,
   unreadNotifications,
-  version = 'v3.33.0',
+  version = 'v3.34.0',
 }) => {
   const { tenant } = useTenant();
   const { user, signOut } = useAuth();
@@ -118,6 +120,19 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Download className="w-3.5 h-3.5" />
                 <span className="hidden lg:inline">Instalar App</span>
+              </button>
+            )}
+
+            {/* Planos / Divulgação */}
+            {onOpenPlans && (
+              <button
+                type="button"
+                onClick={onOpenPlans}
+                className="bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold text-xs px-2.5 sm:px-3 py-2 rounded-xl border border-amber-200 flex items-center space-x-1.5 transition-colors"
+                title="Conhecer Planos Comerciais e Licenciamento"
+              >
+                <CreditCard className="w-3.5 h-3.5 text-amber-700" />
+                <span className="hidden lg:inline">Planos</span>
               </button>
             )}
 

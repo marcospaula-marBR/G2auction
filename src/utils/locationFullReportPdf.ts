@@ -1,8 +1,12 @@
 import type { TenantConfig } from '../config/tenant';
 import type { LocationAiDossier } from '../components/LocationIntelligenceModal';
 import { getTenantIconUrl } from './brandingIcons';
-import { adaptCatalogItemToProperty } from './propertyAdapter';
-import { extractPropertyGarageAndFloor, getAuctionValues } from './propertyAuctionHelper';
+import { adaptCatalogItemToProperty, resolvePropertyPhotoUrl } from './propertyAdapter';
+import {
+  extractPropertyGarageAndFloor,
+  formatAuctionPhaseForPdf,
+  getAuctionValues,
+} from './propertyAuctionHelper';
 import {
   calculateBenchmarkReturns,
   calculateMaxBid,
@@ -14,7 +18,11 @@ import {
   openCleanHtmlPreview,
   sharePdfViaWhatsApp,
 } from './pdfDelivery';
-import { buildPropertyShareUrl } from './propertyShare';
+import {
+  buildPdfOriginBannerHtml,
+  buildPlatformHomeUrl,
+  buildPropertyShareUrl,
+} from './propertyShare';
 
 function escapeHtml(text: unknown): string {
   return String(text ?? '')
@@ -248,7 +256,11 @@ export function computePropertyViabilityForReport(
     zip && zip !== '00000-000' ? `CEP ${zip}` : '',
   ].filter(Boolean);
 
+  const auctionPhase = formatAuctionPhaseForPdf(rawProperty || adapted);
+  const resolvedPhoto =
+    resolvePropertyPhotoUrl(rawProperty) || resolvePropertyPhotoUrl(adapted);
   const rawPhoto =
+    resolvedPhoto ||
     rawProperty?.main_photo_url ||
     (Array.isArray(adapted.images) ? adapted.images[0] : '') ||
     '';
@@ -351,6 +363,7 @@ export function computePropertyViabilityForReport(
       secondAuctionValue: auctionVals.secondAuctionValue,
       formattedFirstDate: auctionVals.formattedFirstAuctionDate || null,
       formattedSecondDate: auctionVals.formattedSecondAuctionDate || null,
+      auctionPhase,
       pricePerM2Offer,
       pricePerM2Appraisal,
     },
@@ -396,6 +409,17 @@ export function buildLocationFullReportHtml(
         ? `${originPrefix}${tenant.logoUrl}`
         : tenant.logoUrl
       : getTenantIconUrl(tenant);
+
+  const propertyShareUrl = buildPropertyShareUrl(property, tenant);
+  const phase = offerInfo.auctionPhase;
+  const phaseColors =
+    phase?.tone === 'amber'
+      ? { bg: '#fef3c7', fg: '#92400e', border: '#fcd34d' }
+      : phase?.tone === 'emerald'
+      ? { bg: '#ecfdf5', fg: '#065f46', border: '#a7f3d0' }
+      : phase?.tone === 'sky'
+      ? { bg: '#e0f2fe', fg: '#075985', border: '#7dd3fc' }
+      : { bg: '#f1f5f9', fg: '#334155', border: '#cbd5e1' };
 
   const isAiLive = dossier.aiMode === 'GEMINI_LIVE';
 
@@ -696,6 +720,13 @@ export function buildLocationFullReportHtml(
         <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:4px;">
           <span class="pill">${escapeHtml(propertyInfo.category)}</span>
           <span class="pill">${escapeHtml(propertyInfo.modality)}</span>
+          ${
+            phase?.isApplicable
+              ? `<span style="display:inline-block;background:${phaseColors.bg};color:${phaseColors.fg};border:1px solid ${phaseColors.border};border-radius:999px;padding:2px 8px;font-size:9px;font-weight:800;">Fase: ${escapeHtml(
+                  phase.phaseLabel
+                )}</span>`
+              : ''
+          }
           ${pillHtml(propertyInfo.occupancyLabel, propertyInfo.occupancyLabel === 'Desocupado' ? 'ALTA' : 'MEDIA')}
           <span class="pill">${escapeHtml(propertyInfo.financingLabel)}</span>
         </div>
@@ -751,6 +782,24 @@ export function buildLocationFullReportHtml(
         </div>
       </div>
     </div>
+
+    ${
+      phase?.isApplicable
+        ? `<div class="subcard" style="margin-top:8px;background:${phaseColors.bg};border-color:${phaseColors.border};color:${phaseColors.fg};">
+            <strong>Fase do Leilão:</strong> ${escapeHtml(phase.phaseLabel)}
+            ${phase.scheduleDetail ? ` · <strong>Cronograma:</strong> ${escapeHtml(phase.scheduleDetail)}` : ''}
+            ${
+              phase.firstPriceValue &&
+              phase.secondPriceValue &&
+              phase.firstPriceValue !== phase.secondPriceValue
+                ? ` · <span>1ª Praça: ${escapeHtml(formatCurrencyBRL(phase.firstPriceValue))} | 2ª Praça: ${escapeHtml(
+                    formatCurrencyBRL(phase.secondPriceValue)
+                  )}</span>`
+                : ''
+            }
+          </div>`
+        : ''
+    }
 
     <div class="grid-2" style="margin-top:8px;">
       <div class="subcard">
@@ -1081,6 +1130,11 @@ export function buildLocationFullReportHtml(
     ${webSourcesHtml}
   </div>
 
+  ${buildPdfOriginBannerHtml(tenant, {
+    propertyShareUrl,
+    includePlansLink: true,
+  })}
+
   <div class="footer">
     <strong>Aviso Técnico:</strong> Este relatório unifica os dados cadastrais da oferta, simulações financeiras determinísticas (com parâmetros padrão de ITBI+registro 4%, leiloeiro 5%, reforma e manutenção estimadas), dados públicos oficiais do IBGE e análise de inteligência local. Valide sempre a matrícula atualizada no CRI e o edital oficial antes de efetuar lances.
   </div>
@@ -1135,7 +1189,9 @@ export async function downloadAndOpenLocationFullReportPdf(
   tenant: TenantConfig
 ) {
   const html = buildLocationFullReportHtml(property, dossier, tenant);
-  return downloadAndOpenPdfFromHtml(html, getLocationPdfFilename(property));
+  return downloadAndOpenPdfFromHtml(html, getLocationPdfFilename(property), {
+    originLinkUrl: buildPlatformHomeUrl(tenant),
+  });
 }
 
 export async function shareLocationFullReportPdfOnWhatsApp(
@@ -1149,5 +1205,6 @@ export async function shareLocationFullReportPdfOnWhatsApp(
     html,
     filename: getLocationPdfFilename(property),
     shareText,
+    originLinkUrl: buildPlatformHomeUrl(tenant),
   });
 }

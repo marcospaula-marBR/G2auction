@@ -32,6 +32,8 @@ import {
   MessageCircle,
   Copy,
   ClipboardList,
+  Lock,
+  Clock,
 } from 'lucide-react';
 
 import {
@@ -70,7 +72,6 @@ import {
 import { EditalAnalysisModal } from './EditalAnalysisModal';
 import { FinanciamentoCaixaModal } from './FinanciamentoCaixaModal';
 import { BancosAdminPage } from './BancosAdminPage';
-import { ManualSyncModal } from './ManualSyncModal';
 import { AiInvestmentReportModal } from './AiInvestmentReportModal';
 import { LocationIntelligenceModal } from './LocationIntelligenceModal';
 import { CuratedSelectionReportModal } from './CuratedSelectionReportModal';
@@ -80,7 +81,12 @@ import { useAuth } from '../config/auth';
 import { useFavorites } from '../config/favorites';
 import { fetchFreshFavoriteProperties, getFavoritePropertyKey } from '../utils/favoritesService';
 import { buildPropertyPortalLinks } from '../utils/portalLinksHelper';
-import { buildPropertyWhatsAppUrl, copyPropertyShareLink } from '../utils/propertyShare';
+import {
+  buildPropertyWhatsAppUrl,
+  copyPropertyShareLink,
+  validateShareLinkParams,
+  type ShareLinkExpiryHours,
+} from '../utils/propertyShare';
 
 function sortAndFilterFavoriteItems(
   items: any[],
@@ -145,6 +151,8 @@ interface PropertyCatalogPageProps {
   onPropertiesLoaded?: (adapted: Property[]) => void;
   onOpenMaxBid?: (property: Property) => void;
   onOpenDetail360?: (property: Property) => void;
+  onOpenPlans?: () => void;
+  onOpenAuth?: () => void;
 }
 
 export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
@@ -153,6 +161,8 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
   onPropertiesLoaded,
   onOpenMaxBid: _onOpenMaxBid,
   onOpenDetail360,
+  onOpenPlans,
+  onOpenAuth,
 }) => {
   const { tenant } = useTenant();
   const { user } = useAuth();
@@ -168,12 +178,16 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
   const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
   const [favoritePropertiesData, setFavoritePropertiesData] = useState<any[]>([]);
   const [loadingFavorites, setLoadingFavorites] = useState<boolean>(false);
-  const [isManualSyncOpen, setIsManualSyncOpen] = useState<boolean>(false);
   const [selectedForAiReport, setSelectedForAiReport] = useState<any[]>([]);
   const [isAiReportModalOpen, setIsAiReportModalOpen] = useState<boolean>(false);
   const [isCuratedReportOpen, setIsCuratedReportOpen] = useState<boolean>(false);
   const [openShareKey, setOpenShareKey] = useState<string | null>(null);
   const [copiedShareKey, setCopiedShareKey] = useState<string | null>(null);
+  const [shareExpiryHours, setShareExpiryHours] = useState<ShareLinkExpiryHours>(72);
+  const [shareGateState, setShareGateState] = useState<{
+    reason: 'EXPIRED' | 'INVALID' | 'LIMIT_REACHED';
+    expiresAt: Date | null;
+  } | null>(null);
   const [viewMode, setViewMode] = useState<'grid' | 'split' | 'map'>('grid');
   const [activeMapLayer, setActiveMapLayer] = useState<'default' | 'price' | 'flood' | 'safety' | 'noise' | '3d'>('default');
   const [isAdvancedFiltersOpen, setIsAdvancedFiltersOpen] = useState<boolean>(false);
@@ -272,11 +286,43 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     loadInitialOptions();
   }, []);
 
-  // Deep-link de compartilhamento (?imovel=<id>): abre automaticamente o imóvel compartilhado
+  // Deep-link de compartilhamento (?imovel=<id>&exp=...&sig=...): valida expiração e limite gratuito antes de abrir
   useEffect(() => {
     if (typeof window === 'undefined' || !supabase) return;
-    const imovelParam = new URLSearchParams(window.location.search).get('imovel')?.trim();
-    if (!imovelParam) return;
+    const validation = validateShareLinkParams(window.location.search, tenant.slug);
+    if (!validation.isSharedLink || !validation.imovelId) return;
+
+    if (!user) {
+      if (validation.isExpired || validation.isTampered) {
+        setShareGateState({
+          reason: validation.isExpired ? 'EXPIRED' : 'INVALID',
+          expiresAt: validation.expiresAt,
+        });
+        return;
+      }
+
+      try {
+        const storageKey = 'g2_anon_shared_views_v1';
+        const raw = localStorage.getItem(storageKey);
+        const viewed: string[] = raw ? JSON.parse(raw) : [];
+        const uniqueViewed = Array.isArray(viewed) ? viewed : [];
+        if (!uniqueViewed.includes(validation.imovelId)) {
+          if (uniqueViewed.length >= 3) {
+            setShareGateState({
+              reason: 'LIMIT_REACHED',
+              expiresAt: validation.expiresAt,
+            });
+            return;
+          }
+          localStorage.setItem(storageKey, JSON.stringify([...uniqueViewed, validation.imovelId]));
+        }
+      } catch {
+        // segue normalmente se storage estiver indisponível
+      }
+    }
+
+    setShareGateState(null);
+    const imovelParam = validation.imovelId;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(imovelParam);
     const col = isUuid ? 'id' : 'source_property_id';
     supabase
@@ -295,7 +341,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           // ignora link inválido silenciosamente
         }
       );
-  }, []);
+  }, [tenant.slug, user]);
 
   // Carregar cidades dependentes sempre que o estado selecionado mudar (Seção 20)
   useEffect(() => {
@@ -664,19 +710,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
               </span>
             </button>
 
-            {canShowAdminSyncTab && (
-              <button
-                type="button"
-                onClick={() => setIsManualSyncOpen(true)}
-                className="px-3.5 py-2 rounded-2xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5 transition-all active:scale-95"
-                title="Sincronizar imediatamente com os portais e bancos oficiais"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Sincronizar Agora</span>
-              </button>
-            )}
-
-            {/* SELETOR DE MODO ADMIN: Quando habilitado no tenant ou usuário administrador */}
+            {/* SELETOR DE MODO ADMIN: Área única de Sync & Importação CAIXA */}
             {canShowAdminSyncTab && (
               <div className="flex items-center bg-slate-100/90 backdrop-blur-sm p-1 rounded-2xl border border-slate-200/80">
                 <button
@@ -705,7 +739,7 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                       activeTab === 'sync' ? 'text-white' : 'text-emerald-600'
                     }`}
                   />
-                  <span>Admin Sync Bancos</span>
+                  <span>Sync &amp; Importação CAIXA</span>
                 </button>
               </div>
             )}
@@ -792,8 +826,8 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                   title={
                     canShowAdminSyncTab
                       ? isRecent
-                        ? `Base sincronizada recentemente. Clique em "Sincronizar Agora" para atualizar sob demanda.`
-                        : `Base há mais de 48h sem atualização. Clique em "Sincronizar Agora" para atualizar.`
+                        ? `Base sincronizada recentemente. Clique em "Sync & Importação CAIXA" acima para atualizar sob demanda.`
+                        : `Base há mais de 48h sem atualização. Clique em "Sync & Importação CAIXA" acima para atualizar.`
                       : 'Base oficial monitorada e atualizada periodicamente pela plataforma.'
                   }
                   className="bg-white/75 border border-slate-200/80 px-2.5 py-1 rounded-xl flex items-center gap-1.5"
@@ -827,6 +861,10 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
       {activeTab === 'sync' && canShowAdminSyncTab ? (
         <div className="space-y-6">
           <BancosAdminPage
+            onRefreshCatalog={() => {
+              refreshCatalogMetadata();
+              executeSearch(1);
+            }}
             onGoToCatalog={() => {
               setActiveTab('catalog');
               refreshCatalogMetadata();
@@ -1651,10 +1689,52 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                           {isShareOpen && (
                             <div
                               onClick={(e) => e.stopPropagation()}
-                              className="absolute top-14 right-3 z-20 w-52 bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 space-y-1 text-xs animate-in fade-in"
+                              className="absolute top-14 right-3 z-20 w-60 bg-white rounded-2xl shadow-2xl border border-slate-200 p-2.5 space-y-2 text-xs animate-in fade-in"
                             >
+                              <div className="space-y-1">
+                                <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1 px-1">
+                                  <Clock className="w-3 h-3" /> Validade do Link
+                                </span>
+                                <div className="grid grid-cols-3 gap-1">
+                                  {(
+                                    [
+                                      { val: 24 as ShareLinkExpiryHours, label: '24h' },
+                                      { val: 72 as ShareLinkExpiryHours, label: '72h' },
+                                      { val: 168 as ShareLinkExpiryHours, label: '7 dias' },
+                                    ]
+                                  ).map((opt) => (
+                                    <button
+                                      key={String(opt.val)}
+                                      type="button"
+                                      onClick={() => setShareExpiryHours(opt.val)}
+                                      className={`py-1 rounded-lg text-[10px] font-black border transition-colors ${
+                                        shareExpiryHours === opt.val
+                                          ? 'bg-slate-900 text-white border-slate-900'
+                                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                {user?.isManager && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShareExpiryHours(null)}
+                                    className={`w-full py-1 rounded-lg text-[10px] font-bold border transition-colors ${
+                                      shareExpiryHours === null
+                                        ? 'bg-amber-600 text-white border-amber-600'
+                                        : 'bg-amber-50/70 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                    }`}
+                                  >
+                                    Sem prazo (somente Admin)
+                                  </button>
+                                )}
+                              </div>
                               <a
-                                href={buildPropertyWhatsAppUrl(prop, tenant)}
+                                href={buildPropertyWhatsAppUrl(prop, tenant, {
+                                  expiresInHours: shareExpiryHours,
+                                })}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 onClick={() => setOpenShareKey(null)}
@@ -1666,7 +1746,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await copyPropertyShareLink(prop, tenant);
+                                  await copyPropertyShareLink(prop, tenant, {
+                                    expiresInHours: shareExpiryHours,
+                                  });
                                   setCopiedShareKey(shareKey);
                                   window.setTimeout(() => setCopiedShareKey(null), 2200);
                                 }}
@@ -2664,7 +2746,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                 </button>
 
                 <a
-                  href={buildPropertyWhatsAppUrl(selectedDetailProperty, tenant)}
+                  href={buildPropertyWhatsAppUrl(selectedDetailProperty, tenant, {
+                    expiresInHours: shareExpiryHours,
+                  })}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="bg-[#25D366] hover:bg-[#1ebe5d] text-slate-950 font-black text-xs px-4 py-3 rounded-2xl inline-flex items-center gap-1.5 shadow-xs"
@@ -2677,7 +2761,9 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
                   type="button"
                   onClick={async () => {
                     const key = getPropSelectionKey(selectedDetailProperty);
-                    await copyPropertyShareLink(selectedDetailProperty, tenant);
+                    await copyPropertyShareLink(selectedDetailProperty, tenant, {
+                      expiresInHours: shareExpiryHours,
+                    });
                     setCopiedShareKey(key);
                     window.setTimeout(() => setCopiedShareKey(null), 2200);
                   }}
@@ -2875,17 +2961,89 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
         onClose={() => setSelectedLocationProperty(null)}
       />
 
-      {/* Modal de Sincronização Manual Sob Demanda (restrito a gestores/admin) */}
-      {canShowAdminSyncTab && (
-        <ManualSyncModal
-          isOpen={isManualSyncOpen}
-          onClose={() => setIsManualSyncOpen(false)}
-          defaultUf={selectedState || 'SP'}
-          onSyncCompleted={() => {
-            refreshCatalogMetadata();
-            executeSearch(1);
-          }}
-        />
+      {/* Gate Comercial para Links Compartilhados Expirados / Limite Anônimo */}
+      {shareGateState && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm p-4 flex items-center justify-center">
+          <div className="bg-white w-full max-w-md rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
+            <div
+              className="p-6 text-white flex items-start justify-between gap-3"
+              style={{
+                background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
+              }}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-white/80 block">
+                    {tenant.brandName} · Proteção de Acesso
+                  </span>
+                  <h3 className="text-lg font-black leading-snug mt-0.5">
+                    {shareGateState.reason === 'EXPIRED'
+                      ? 'Link de divulgação expirado'
+                      : shareGateState.reason === 'INVALID'
+                      ? 'Link de compartilhamento inválido'
+                      : 'Limite de 3 prévias gratuitas atingido'}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareGateState(null)}
+                className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs text-slate-700 leading-relaxed">
+              <p>
+                {shareGateState.reason === 'EXPIRED'
+                  ? `Este link temporário encerrou o prazo de visualização pública${
+                      shareGateState.expiresAt
+                        ? ` (${shareGateState.expiresAt.toLocaleString('pt-BR')})`
+                        : ''
+                    } para evitar acesso irrestrito sem assinatura.`
+                  : shareGateState.reason === 'INVALID'
+                  ? 'A assinatura de validade deste link foi alterada ou está incompleta. Solicite um novo link ou ative sua conta.'
+                  : 'Você já visualizou 3 imóveis compartilhados gratuitamente nesta sessão. Faça login ou conheça os planos para acesso ilimitado ao catálogo, Raio-X IA e relatórios em PDF.'}
+              </p>
+
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                {onOpenPlans && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShareGateState(null);
+                      onOpenPlans();
+                    }}
+                    className="flex-1 py-3 px-4 rounded-2xl text-white font-black shadow-md flex items-center justify-center gap-1.5"
+                    style={{
+                      background: `linear-gradient(135deg, ${tenant.primaryColor}, ${tenant.accentColor})`,
+                    }}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>Conhecer os Planos</span>
+                  </button>
+                )}
+                {onOpenAuth && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShareGateState(null);
+                      onOpenAuth();
+                    }}
+                    className="flex-1 py-3 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black flex items-center justify-center gap-1.5"
+                  >
+                    <span>Já tenho conta — Entrar</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
     </div>

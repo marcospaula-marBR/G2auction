@@ -23,7 +23,11 @@ function resolveBillingContactHref(billingCtaUrl?: string | null, supportEmail?:
   return `mailto:${email}?subject=${subject}`;
 }
 
-export const TenantBillingBanner: React.FC = () => {
+interface TenantBillingBannerProps {
+  onOpenPlans?: () => void;
+}
+
+export const TenantBillingBanner: React.FC<TenantBillingBannerProps> = ({ onOpenPlans }) => {
   const { tenant, refreshTenantFromDb, isHydratingTenant } = useTenant();
   const access = evaluateTenantAccess(tenant);
 
@@ -97,16 +101,27 @@ export const TenantBillingBanner: React.FC = () => {
               <span className="text-slate-400 font-medium hidden md:inline">({tenant.billingNote})</span>
             )}
           </div>
-          <a
-            href={contactHref}
-            target={contactHref.startsWith('http') ? '_blank' : undefined}
-            rel={contactHref.startsWith('http') ? 'noreferrer' : undefined}
-            className="px-3 py-1 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black inline-flex items-center gap-1.5 transition-colors"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Ativar Plano</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
+          <div className="flex items-center gap-2">
+            {onOpenPlans && (
+              <button
+                type="button"
+                onClick={onOpenPlans}
+                className="px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold inline-flex items-center gap-1 transition-colors"
+              >
+                <span>Ver Planos</span>
+              </button>
+            )}
+            <a
+              href={contactHref}
+              target={contactHref.startsWith('http') ? '_blank' : undefined}
+              rel={contactHref.startsWith('http') ? 'noreferrer' : undefined}
+              className="px-3 py-1 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Ativar Plano</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
         </div>
       </div>
     );
@@ -137,12 +152,14 @@ interface TenantBlockedScreenProps {
   isManager: boolean;
   onBypassForAdmin: () => void;
   onOpenAuth: () => void;
+  onOpenPlans?: () => void;
 }
 
 export const TenantBlockedScreen: React.FC<TenantBlockedScreenProps> = ({
   isManager,
   onBypassForAdmin,
   onOpenAuth,
+  onOpenPlans,
 }) => {
   const { tenant, refreshTenantFromDb, isHydratingTenant } = useTenant();
   const [checking, setChecking] = useState(false);
@@ -272,6 +289,17 @@ export const TenantBlockedScreen: React.FC<TenantBlockedScreenProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${checking || isHydratingTenant ? 'animate-spin' : ''}`} />
               <span>Já regularizei — Verificar</span>
             </button>
+
+            {onOpenPlans && (
+              <button
+                type="button"
+                onClick={onOpenPlans}
+                className="py-3 px-4 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-black text-xs flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Ver Planos</span>
+              </button>
+            )}
           </div>
 
           <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">

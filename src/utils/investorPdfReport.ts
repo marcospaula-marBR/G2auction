@@ -9,6 +9,7 @@ import {
   sharePdfViaWhatsApp,
 } from './pdfDelivery';
 import { buildTenantAccessUrl } from './tenantBilling';
+import { buildPdfOriginBannerHtml, buildPlatformHomeUrl } from './propertyShare';
 import {
   computeOwnershipPct,
   computeProRataAmount,
@@ -227,6 +228,8 @@ export function buildInvestorDossierHtml(params: InvestorDossierPdfParams): stri
     <tbody>${ledgerRows}</tbody>
   </table>
 
+  ${buildPdfOriginBannerHtml(tenant, { includePlansLink: true })}
+
   <div class="footer">
     <strong>Governança & Imposto de Renda:</strong> Documento emitido automaticamente para conferência privada de cotistas (SCP/SPE). Ganhos de capital auferidos na liquidação/venda estão sujeitos à alíquota vigente de IR (referência 15% PF) e devem ser confrontados com o Informe de Rendimentos anual. Taxa de performance incide somente na liquidação efetiva sobre o retorno excedente ao benchmark contratado.
   </div>
@@ -255,7 +258,9 @@ export function openInvestorDossierPdf(params: InvestorDossierPdfParams): void {
 
 export async function downloadAndOpenInvestorDossierPdf(params: InvestorDossierPdfParams) {
   const html = buildInvestorDossierHtml(params);
-  return downloadAndOpenPdfFromHtml(html, `dossie-cotista-${params.investorName}`);
+  return downloadAndOpenPdfFromHtml(html, `dossie-cotista-${params.investorName}`, {
+    originLinkUrl: buildPlatformHomeUrl(params.tenant),
+  });
 }
 
 export async function shareInvestorDossierPdfOnWhatsApp(params: InvestorDossierPdfParams) {
@@ -264,5 +269,6 @@ export async function shareInvestorDossierPdfOnWhatsApp(params: InvestorDossierP
     html,
     filename: `dossie-cotista-${params.investorName}`,
     shareText: buildInvestorWhatsAppSummary(params),
+    originLinkUrl: buildPlatformHomeUrl(params.tenant),
   });
 }

@@ -84,6 +84,18 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
     return s;
   }, [favorites]);
 
+  const sourcePropertiesByKey = useMemo(() => {
+    const map: Record<string, any> = {};
+    for (const p of selectedProperties || []) {
+      if (!p) continue;
+      const src = String(p.source || p.sourceCode || 'CAIXA').toUpperCase();
+      const spid = String(p.source_property_id || p.sourcePropertyId || '').replace(/^G2-/i, '');
+      if (spid) map[`${src}::${spid}`] = p;
+      if (p.id) map[String(p.id)] = p;
+    }
+    return map;
+  }, [selectedProperties]);
+
   const [pdfBusy, setPdfBusy] = useState<'download' | 'whatsapp' | null>(null);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
 
@@ -506,7 +518,12 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                       setPdfBusy('download');
                       setPdfNotice(null);
                       try {
-                        const res = await downloadAndOpenAiReportPdf(activeReport, tenant, favoriteKeys);
+                        const res = await downloadAndOpenAiReportPdf(
+                          activeReport,
+                          tenant,
+                          favoriteKeys,
+                          sourcePropertiesByKey
+                        );
                         setPdfNotice(
                           res.opened
                             ? `PDF "${res.filename}" baixado e aberto em nova aba!`
@@ -531,7 +548,12 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                       setPdfBusy('whatsapp');
                       setPdfNotice(null);
                       try {
-                        const res = await shareAiReportPdfOnWhatsApp(activeReport, tenant, favoriteKeys);
+                        const res = await shareAiReportPdfOnWhatsApp(
+                          activeReport,
+                          tenant,
+                          favoriteKeys,
+                          sourcePropertiesByKey
+                        );
                         if (res.ok) {
                           setPdfNotice(
                             res.method === 'native_file_share'
@@ -553,7 +575,14 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
 
                   <button
                     type="button"
-                    onClick={() => openAiInvestmentReportPdf(activeReport, tenant, favoriteKeys)}
+                    onClick={() =>
+                      openAiInvestmentReportPdf(
+                        activeReport,
+                        tenant,
+                        favoriteKeys,
+                        sourcePropertiesByKey
+                      )
+                    }
                     className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1"
                     title="Visualizar para impressão"
                   >
@@ -1159,7 +1188,14 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                         </button>
                         <button
                           type="button"
-                          onClick={() => downloadAndOpenAiReportPdf(item.report_payload, tenant, favoriteKeys)}
+                          onClick={() =>
+                            downloadAndOpenAiReportPdf(
+                              item.report_payload,
+                              tenant,
+                              favoriteKeys,
+                              sourcePropertiesByKey
+                            )
+                          }
                           className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1"
                           title="Baixar e abrir PDF"
                         >
@@ -1168,7 +1204,14 @@ export const AiInvestmentReportModal: React.FC<AiInvestmentReportModalProps> = (
                         </button>
                         <button
                           type="button"
-                          onClick={() => shareAiReportPdfOnWhatsApp(item.report_payload, tenant, favoriteKeys)}
+                          onClick={() =>
+                            shareAiReportPdfOnWhatsApp(
+                              item.report_payload,
+                              tenant,
+                              favoriteKeys,
+                              sourcePropertiesByKey
+                            )
+                          }
                           className="px-2.5 py-1.5 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-bold text-xs flex items-center gap-1"
                           title="Enviar PDF no WhatsApp"
                         >

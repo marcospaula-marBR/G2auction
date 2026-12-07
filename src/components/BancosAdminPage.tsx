@@ -7,8 +7,7 @@ import {
   MapPin, Calculator, Sparkles, X, ShieldCheck,
   CreditCard, AlertCircle,
 } from 'lucide-react';
-import { CaixaFeedAdminTestPage } from './CaixaFeedAdminTestPage';
-import { ManualSyncModal } from './ManualSyncModal';
+import { UnifiedSyncPanel } from './ManualSyncModal';
 import { batchUpsertPropertiesToSupabase, clearCatalogCaches, type PropertyUpsertPayload } from '../lib/supabaseClient';
 import { cleanCaixaAddressForMaps } from '../utils/addressSanitizer';
 import { FinanciamentoCaixaModal } from './FinanciamentoCaixaModal';
@@ -1821,21 +1820,30 @@ const BBPanel: React.FC<BBPanelProps> = ({ onImportSuccess }) => {
 };
 
 // ── Componente principal ──────────────────────────────────────────────────
-type BankTab = 'caixa' | 'santander' | 'bradesco' | 'bb';
+type BankTab = 'central' | 'santander' | 'bradesco' | 'bb';
 
 interface BancosAdminPageProps {
+  onRefreshCatalog?: () => void;
   onGoToCatalog?: () => void;
 }
 
-export const BancosAdminPage: React.FC<BancosAdminPageProps> = ({ onGoToCatalog }) => {
-  const [activeTab, setActiveTab] = useState<BankTab>('caixa');
-  const [isManualSyncOpen, setIsManualSyncOpen] = useState(false);
+export const BancosAdminPage: React.FC<BancosAdminPageProps> = ({
+  onRefreshCatalog,
+  onGoToCatalog,
+}) => {
+  const [activeTab, setActiveTab] = useState<BankTab>('central');
 
   const TABS: { id: BankTab; label: string; icon: React.ElementType; color: string; activeColor: string }[] = [
-    { id: 'caixa', label: 'CAIXA Econômica', icon: Building2, color: 'text-sky-700', activeColor: 'bg-sky-600' },
-    { id: 'santander', label: 'Santander', icon: Globe, activeColor: 'bg-red-600', color: 'text-red-700' },
-    { id: 'bradesco', label: 'Bradesco', icon: Landmark, activeColor: 'bg-red-800', color: 'text-red-900' },
-    { id: 'bb', label: 'Banco do Brasil', icon: Building2, activeColor: 'bg-yellow-500 text-blue-950 font-black', color: 'text-yellow-700' },
+    {
+      id: 'central',
+      label: 'Central Unificada (CAIXA CSV + Nuvem)',
+      icon: RefreshCw,
+      color: 'text-sky-700',
+      activeColor: 'bg-sky-600',
+    },
+    { id: 'santander', label: 'Santander (Editais)', icon: Globe, activeColor: 'bg-red-600', color: 'text-red-700' },
+    { id: 'bradesco', label: 'Bradesco (Editais)', icon: Landmark, activeColor: 'bg-red-800', color: 'text-red-900' },
+    { id: 'bb', label: 'Banco do Brasil (Editais)', icon: Building2, activeColor: 'bg-yellow-500 text-blue-950 font-black', color: 'text-yellow-700' },
   ];
 
   return (
@@ -1845,19 +1853,21 @@ export const BancosAdminPage: React.FC<BancosAdminPageProps> = ({ onGoToCatalog 
         <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
           <div className="flex items-center gap-3">
             <RefreshCw className="w-5 h-5 text-orange-400" />
-            <h2 className="font-black text-lg">Central de Ingestão Multi-Banco</h2>
+            <h2 className="font-black text-lg">Central Única de Sincronização &amp; Importação Multi-Banco</h2>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsManualSyncOpen(true)}
-            className="px-4 py-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-lg flex items-center gap-1.5 transition-all active:scale-95"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Sincronizar Todos os Bancos Agora</span>
-          </button>
+          {onGoToCatalog && (
+            <button
+              type="button"
+              onClick={onGoToCatalog}
+              className="px-4 py-2 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-black text-xs border border-white/15 flex items-center gap-1.5 transition-all"
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>Voltar ao Catálogo</span>
+            </button>
+          )}
         </div>
         <p className="text-xs text-slate-300">
-          Atualize a base de imóveis da CAIXA, Santander, Bradesco e Banco do Brasil. Os imóveis importados alimentam automaticamente o Catálogo, o Mapa 2D/3D e a Jornada do Arrematante.
+          Espaço unificado para importar CSV oficial da CAIXA (UF ou Brasil Geral) e sincronizar Santander, Bradesco, Itaú, BB, Zuk e Mega Leilões. Após o envio, você permanece nesta tela para conferir os resultados.
         </p>
 
         {/* Nota Informativa sobre Atualização dos Editais */}
@@ -1865,17 +1875,10 @@ export const BancosAdminPage: React.FC<BancosAdminPageProps> = ({ onGoToCatalog 
           <Info className="w-4 h-4 text-orange-400 flex-shrink-0 mt-0.5" />
           <div>
             <span className="font-bold text-white block">Ciclo de Atualização Oficial das Fontes:</span>
-            <span>A <strong>CAIXA</strong> publica seus arquivos em lote quinzenalmente no servidor oficial (<code className="text-orange-300">venda-imoveis.caixa.gov.br</code>). A data exibida é a data exata da publicação oficial feita pela CEF. <strong>Santander</strong>, <strong>Bradesco</strong> e <strong>Banco do Brasil</strong> são sincronizados via editais e leiloeiros homologados.</span>
+            <span>A <strong>CAIXA</strong> publica seus arquivos em lote quinzenalmente no servidor oficial (<code className="text-orange-300">venda-imoveis.caixa.gov.br</code>). <strong>Santander</strong>, <strong>Bradesco</strong> e <strong>Banco do Brasil</strong> podem ser sincronizados em nuvem ou inspecionados por edital nas abas abaixo.</span>
           </div>
         </div>
       </div>
-
-      <ManualSyncModal
-        isOpen={isManualSyncOpen}
-        onClose={() => setIsManualSyncOpen(false)}
-        defaultUf="SP"
-        onSyncCompleted={onGoToCatalog}
-      />
 
       {/* Tabs */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
@@ -1902,12 +1905,17 @@ export const BancosAdminPage: React.FC<BancosAdminPageProps> = ({ onGoToCatalog 
         </div>
 
         <div className="p-5">
-          {activeTab === 'caixa' && (
-            <CaixaFeedAdminTestPage onGoToCatalog={onGoToCatalog} />
+          {activeTab === 'central' && (
+            <UnifiedSyncPanel
+              embedded
+              defaultUf="SP"
+              onRefreshCatalog={onRefreshCatalog}
+              onGoToCatalog={onGoToCatalog}
+            />
           )}
-          {activeTab === 'santander' && <SantanderPanel onImportSuccess={onGoToCatalog} />}
-          {activeTab === 'bradesco' && <BradescoPanel onImportSuccess={onGoToCatalog} />}
-          {activeTab === 'bb' && <BBPanel onImportSuccess={onGoToCatalog} />}
+          {activeTab === 'santander' && <SantanderPanel onImportSuccess={onRefreshCatalog || onGoToCatalog} />}
+          {activeTab === 'bradesco' && <BradescoPanel onImportSuccess={onRefreshCatalog || onGoToCatalog} />}
+          {activeTab === 'bb' && <BBPanel onImportSuccess={onRefreshCatalog || onGoToCatalog} />}
         </div>
       </div>
     </div>

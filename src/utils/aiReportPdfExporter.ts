@@ -7,6 +7,13 @@ import {
   openCleanHtmlPreview,
   sharePdfViaWhatsApp,
 } from './pdfDelivery';
+import {
+  buildPdfOriginBannerHtml,
+  buildPlatformHomeUrl,
+  buildPropertyShareUrl,
+} from './propertyShare';
+import { resolvePropertyPhotoUrl } from './propertyAdapter';
+import { formatAuctionPhaseForPdf } from './propertyAuctionHelper';
 import { buildTenantAccessUrl } from './tenantBilling';
 
 function escapeHtml(text: unknown): string {
@@ -37,7 +44,8 @@ function originBadgeHtml(isFavorite: boolean): string {
 export function buildAiInvestmentReportHtml(
   report: AiInvestmentReport,
   tenant: TenantConfig,
-  favoriteKeys?: Set<string>
+  favoriteKeys?: Set<string>,
+  sourcePropertiesByKey?: Record<string, any>
 ): string {
   const logoSrc =
     tenant.showLogo && tenant.logoUrl
@@ -59,6 +67,8 @@ export function buildAiInvestmentReportHtml(
       const favKey = `${String(p.source || 'CAIXA').toUpperCase()}::${String(p.sourcePropertyId || p.propertyId || '').replace(/^G2-/i, '')}`;
       const isFav = favoriteKeys ? favoriteKeys.has(favKey) : false;
       const originTag = favoriteKeys ? originBadgeHtml(isFav) : '';
+      const rawSrc = sourcePropertiesByKey?.[favKey] || sourcePropertiesByKey?.[p.propertyId] || null;
+      const phase = formatAuctionPhaseForPdf(rawSrc || p);
       return `
       <tr>
         <td><strong>#${p.rank}</strong></td>
@@ -66,7 +76,7 @@ export function buildAiInvestmentReportHtml(
           <strong>${escapeHtml(p.title)}</strong>${originTag}<br/>
           <small style="color:#64748b">${escapeHtml(p.source)} · ${escapeHtml(p.city)}/${escapeHtml(p.state)}${
         p.neighborhood ? ` · ${escapeHtml(p.neighborhood)}` : ''
-      }</small><br/>
+      }${phase.isApplicable ? ` · <strong style="color:#0369a1;">${escapeHtml(phase.phaseLabel)}</strong>` : ''}</small><br/>
           <small style="color:#0369a1;font-weight:700;">Garagem: ${escapeHtml(
             p.garageAnalysis?.hasGarage === 'SIM'
               ? `${p.garageAnalysis.spaces || 1} vaga(s)${p.garageAnalysis.garageAreaM2 ? ` (${p.garageAnalysis.garageAreaM2} m²)` : ''}`
@@ -110,13 +120,36 @@ export function buildAiInvestmentReportHtml(
       const favKey = `${String(p.source || 'CAIXA').toUpperCase()}::${String(p.sourcePropertyId || p.propertyId || '').replace(/^G2-/i, '')}`;
       const isFav = favoriteKeys ? favoriteKeys.has(favKey) : false;
       const originTag = favoriteKeys ? originBadgeHtml(isFav) : '';
+      const rawSrc = sourcePropertiesByKey?.[favKey] || sourcePropertiesByKey?.[p.propertyId] || null;
+      const photoUrl = resolvePropertyPhotoUrl(
+        rawSrc || { ...p, source_property_id: p.sourcePropertyId }
+      );
+      const phase = formatAuctionPhaseForPdf(rawSrc || p);
+      const propShareUrl = buildPropertyShareUrl(
+        rawSrc || { id: p.propertyId, source_property_id: p.sourcePropertyId },
+        tenant
+      );
       return `
       <div class="card" style="page-break-inside:avoid;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:8px;">
-          <div>
-            <div style="font-size:10px;color:#64748b;font-weight:700;">#${p.rank} · ${escapeHtml(p.source)} · ID ${escapeHtml(p.sourcePropertyId)}${originTag}</div>
-            <strong style="font-size:13px;">${escapeHtml(p.title)}</strong>
-            <div style="font-size:10px;color:#475569;">${escapeHtml(p.address || '')} · ${escapeHtml(p.city)}/${escapeHtml(p.state)}</div>
+          <div style="display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1;">
+            ${
+              photoUrl
+                ? `<img src="${escapeHtml(photoUrl)}" alt="Foto do imóvel" style="width:94px;height:70px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1;flex-shrink:0;" />`
+                : ''
+            }
+            <div style="min-width:0;">
+              <div style="font-size:10px;color:#64748b;font-weight:700;">#${p.rank} · ${escapeHtml(p.source)} · ID ${escapeHtml(p.sourcePropertyId)}${originTag}</div>
+              <strong style="font-size:13px;">${escapeHtml(p.title)}</strong>
+              <div style="font-size:10px;color:#475569;">${escapeHtml(p.address || '')} · ${escapeHtml(p.city)}/${escapeHtml(p.state)}</div>
+              ${
+                phase.isApplicable
+                  ? `<div style="margin-top:3px;font-size:9px;color:#075985;background:#e0f2fe;border:1px solid #bae6fd;border-radius:6px;padding:2px 7px;display:inline-block;font-weight:700;">Fase: ${escapeHtml(
+                      phase.phaseLabel
+                    )}${phase.scheduleDetail ? ` · ${escapeHtml(phase.scheduleDetail)}` : ''}</div>`
+                  : ''
+              }
+            </div>
           </div>
           <div style="text-align:right;">
             ${verdictBadgeHtml(p.verdict)}
@@ -216,6 +249,9 @@ export function buildAiInvestmentReportHtml(
         }
         <div style="margin-top:6px;">
           <strong>Checklist Pré-Lance:</strong> ${p.legalDiligenceChecklist.map((c) => escapeHtml(c)).join(' · ')}
+        </div>
+        <div style="margin-top:4px;font-size:9px;color:#0284c7;word-break:break-all;">
+          <strong>Link do imóvel na plataforma:</strong> ${escapeHtml(propShareUrl)}
         </div>
       </div>`;
     })
@@ -318,6 +354,8 @@ export function buildAiInvestmentReportHtml(
 
   ${sourcesHtml}
 
+  ${buildPdfOriginBannerHtml(tenant, { includePlansLink: true })}
+
   <div class="footer">
     <strong>Aviso Técnico:</strong> Este relatório combina simulações financeiras determinísticas, indicadores oficiais (IBGE/BCB) e inteligência de mercado para apoio à decisão. Valide sempre a matrícula atualizada no CRI e o edital oficial antes de ofertar lances.
   </div>
@@ -351,9 +389,10 @@ export function buildAiReportWhatsAppSummary(
 export function openAiInvestmentReportPdf(
   report: AiInvestmentReport,
   tenant: TenantConfig,
-  favoriteKeys?: Set<string>
+  favoriteKeys?: Set<string>,
+  sourcePropertiesByKey?: Record<string, any>
 ): void {
-  const html = buildAiInvestmentReportHtml(report, tenant, favoriteKeys);
+  const html = buildAiInvestmentReportHtml(report, tenant, favoriteKeys, sourcePropertiesByKey);
   const shareText = buildAiReportWhatsAppSummary(report, tenant, favoriteKeys);
   openCleanHtmlPreview(html, shareText);
 }
@@ -361,22 +400,27 @@ export function openAiInvestmentReportPdf(
 export async function downloadAndOpenAiReportPdf(
   report: AiInvestmentReport,
   tenant: TenantConfig,
-  favoriteKeys?: Set<string>
+  favoriteKeys?: Set<string>,
+  sourcePropertiesByKey?: Record<string, any>
 ) {
-  const html = buildAiInvestmentReportHtml(report, tenant, favoriteKeys);
-  return downloadAndOpenPdfFromHtml(html, `relatorio-comparativo-ia-${tenant.slug}`);
+  const html = buildAiInvestmentReportHtml(report, tenant, favoriteKeys, sourcePropertiesByKey);
+  return downloadAndOpenPdfFromHtml(html, `relatorio-comparativo-ia-${tenant.slug}`, {
+    originLinkUrl: buildPlatformHomeUrl(tenant),
+  });
 }
 
 export async function shareAiReportPdfOnWhatsApp(
   report: AiInvestmentReport,
   tenant: TenantConfig,
-  favoriteKeys?: Set<string>
+  favoriteKeys?: Set<string>,
+  sourcePropertiesByKey?: Record<string, any>
 ) {
-  const html = buildAiInvestmentReportHtml(report, tenant, favoriteKeys);
+  const html = buildAiInvestmentReportHtml(report, tenant, favoriteKeys, sourcePropertiesByKey);
   const shareText = buildAiReportWhatsAppSummary(report, tenant, favoriteKeys);
   return sharePdfViaWhatsApp({
     html,
     filename: `relatorio-comparativo-ia-${tenant.slug}`,
     shareText,
+    originLinkUrl: buildPlatformHomeUrl(tenant),
   });
 }

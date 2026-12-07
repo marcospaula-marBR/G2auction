@@ -20,6 +20,50 @@ function stripScriptsForRender(html: string): string {
     );
 }
 
+function isMobileShareDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(ua);
+}
+
+function rewriteCrossOriginImagesToProxy(doc: Document): void {
+  if (typeof window === 'undefined' || !window.location?.origin) return;
+  const origin = window.location.origin;
+  const imgs = Array.from(doc.querySelectorAll('img'));
+  for (const img of imgs) {
+    const rawSrc = (img.getAttribute('src') || '').trim();
+    if (!rawSrc || rawSrc.startsWith('data:') || rawSrc.startsWith('blob:')) continue;
+    if (rawSrc.includes('/api/location-intelligence') && rawSrc.includes('img-proxy')) continue;
+
+    let resolvedUrl: URL | null = null;
+    try {
+      resolvedUrl = new URL(rawSrc, origin);
+    } catch {
+      resolvedUrl = null;
+    }
+    if (!resolvedUrl) continue;
+    if (
+      (resolvedUrl.protocol === 'http:' || resolvedUrl.protocol === 'https:') &&
+      resolvedUrl.origin !== origin
+    ) {
+      img.setAttribute('crossorigin', 'anonymous');
+      const proxied = `${origin}/api/location-intelligence?action=img-proxy&url=${encodeURIComponent(
+        resolvedUrl.toString()
+      )}`;
+      img.setAttribute('src', proxied);
+    }
+  }
+}
+
+function removeBrokenImages(doc: Document): void {
+  const imgs = Array.from(doc.querySelectorAll('img'));
+  for (const img of imgs) {
+    if (!img.complete || img.naturalWidth === 0) {
+      img.remove();
+    }
+  }
+}
+
 function stripExternalImages(doc: Document): void {
   const imgs = Array.from(doc.querySelectorAll('img'));
   for (const img of imgs) {
@@ -70,7 +114,8 @@ function triggerBlobDownload(blob: Blob, filename: string): string {
 
 export async function generatePdfBlobFromHtml(
   html: string,
-  baseFilename: string
+  baseFilename: string,
+  options?: { originLinkUrl?: string }
 ): Promise<{ blob: Blob; file: File; filename: string }> {
   const filename = slugifyFilename(baseFilename);
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
@@ -100,7 +145,9 @@ export async function generatePdfBlobFromHtml(
     doc.write(stripScriptsForRender(html));
     doc.close();
 
-    await waitImagesReady(doc, 2500);
+    rewriteCrossOriginImagesToProxy(doc);
+    await waitImagesReady(doc, 6500);
+    removeBrokenImages(doc);
 
     // Garante altura completa do conteúdo
     const contentHeight = Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight, 1123);
@@ -183,6 +230,16 @@ export async function generatePdfBlobFromHtml(
       pageIndex++;
     }
 
+    if (options?.originLinkUrl && /^https?:\/\//i.test(options.originLinkUrl)) {
+      try {
+        pdf.link(marginMm, pageHeightMm - 20, printableWidthMm, 12, {
+          url: options.originLinkUrl,
+        });
+      } catch {
+        // link interativo opcional
+      }
+    }
+
     const blob = pdf.output('blob');
     const file = new File([blob], filename, { type: 'application/pdf' });
     return { blob, file, filename };
@@ -195,9 +252,10 @@ export async function generatePdfBlobFromHtml(
 
 export async function downloadAndOpenPdfFromHtml(
   html: string,
-  baseFilename: string
+  baseFilename: string,
+  options?: { originLinkUrl?: string }
 ): Promise<{ ok: boolean; filename: string; opened: boolean }> {
-  const { blob, filename } = await generatePdfBlobFromHtml(html, baseFilename);
+  const { blob, filename } = await generatePdfBlobFromHtml(html, baseFilename, options);
   const blobUrl = triggerBlobDownload(blob, filename);
 
   // Abre o PDF recém-gerado em nova aba para visualização imediata em 1 clique
@@ -216,11 +274,19 @@ export async function sharePdfViaWhatsApp(params: {
   html: string;
   filename: string;
   shareText: string;
+  originLinkUrl?: string;
 }): Promise<{ ok: boolean; method: 'native_file_share' | 'download_and_wa_web'; filename: string }> {
-  const { blob, file, filename } = await generatePdfBlobFromHtml(params.html, params.filename);
+  const { blob, file, filename } = await generatePdfBlobFromHtml(params.html, params.filename, {
+    originLinkUrl: params.originLinkUrl,
+  });
   const nav = typeof navigator !== 'undefined' ? (navigator as any) : null;
 
-  if (nav && typeof nav.share === 'function' && typeof nav.canShare === 'function') {
+  if (
+    isMobileShareDevice() &&
+    nav &&
+    typeof nav.share === 'function' &&
+    typeof nav.canShare === 'function'
+  ) {
     try {
       if (nav.canShare({ files: [file] })) {
         await nav.share({

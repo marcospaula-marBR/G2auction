@@ -23,6 +23,7 @@ import {
 } from './_geminiHelper.js';
 import { checkAndConsumeTenantAiCredit } from './_tenantQuota.js';
 import { handleGeocodeProperties } from './_geocodeHelper.js';
+import { handleImageProxy } from './_imageProxyHelper.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IBGE_UF_CACHE = new Map();
@@ -1010,6 +1011,14 @@ RETORNE APENAS UM BLOCO JSON VÁLIDO (\`\`\`json ... \`\`\`) seguindo EXATAMENTE
 }
 
 export default async function handler(req, res) {
+  const isImgProxy =
+    req.method === 'GET' &&
+    (req.query?.action === 'img-proxy' ||
+      (typeof req.url === 'string' && req.url.includes('action=img-proxy')));
+  if (isImgProxy) {
+    return handleImageProxy(req, res);
+  }
+
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
