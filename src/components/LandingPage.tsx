@@ -240,7 +240,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp, onOpenAuth
             {
               icon: ShieldCheck,
               title: 'Área do Investidor (SPE / SCP)',
-              desc: 'Gerencie cotas, chamadas de capital, livro-razão auditável e extratos em PDF comparando o retorno com o CDI oficial do BCB.',
+              desc: 'Gerencie cotas, chamadas de capital, livro-razão auditável e extratos em PDF comparando o retorno com o CDI oficial do Banco Central (BCB).',
             },
           ].map((feat) => {
             const Icon = feat.icon;
@@ -333,7 +333,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp, onOpenAuth
                   : []),
                 ...(plan.defaultFeatures.partners ? ['Rede de Parceiros & Despachantes'] : []),
                 ...(plan.defaultFeatures.portfolio
-                  ? ['Área do Investidor (Cotas SPE/SCP, Livro-Razão & BCB)']
+                  ? ['Área do Investidor (Cotas SPE/SCP, Livro-Razão & Índices do Banco Central — CDI/IPCA)']
                   : []),
               ];
 

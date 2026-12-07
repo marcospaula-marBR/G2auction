@@ -35,7 +35,7 @@ export const Header: React.FC<HeaderProps> = ({
   onApplyUpdate,
   onCheckForUpdate,
   unreadNotifications,
-  version = 'v3.38.0',
+  version = 'v3.38.1',
 }) => {
   const { tenant } = useTenant();
   const { user, signOut } = useAuth();
@@ -233,7 +233,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
-            {/* Copilot IA */}
+            {/* Assistente IA */}
             {tenant.features.copilot && (
               <button
                 onClick={onOpenCopilot}
@@ -243,7 +243,7 @@ export const Header: React.FC<HeaderProps> = ({
                 }}
               >
                 <Bot className="w-4 h-4" />
-                <span className="hidden sm:inline">Copilot IA</span>
+                <span className="hidden sm:inline">IA</span>
               </button>
             )}
           </div>

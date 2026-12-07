@@ -43,7 +43,7 @@ export const PLAN_CATALOG: Record<TenantPlan, PlanDefinition> = {
     monthlyPriceBrl: 597,
     defaultAiCredits: 25,
     allowsCustomDomain: false,
-    summary: 'Catálogo multi-bancos, Mapa, Minha Jornada, Copilot IA e marca própria por link/subdomínio.',
+    summary: 'Catálogo multi-bancos, Mapa, Minha Jornada, IA e marca própria por link/subdomínio.',
     defaultFeatures: {
       map: true,
       journey: true,

@@ -34,7 +34,7 @@ export const AICopilot: React.FC<AICopilotProps> = ({
     {
       id: 'welcome',
       sender: 'ai',
-      text: 'Olá! Sou o Copilot de IA do G2 AUCTION. Como posso ajudar seu investimento hoje? Você pode pedir sugestões de imóveis com alto deságio, analisar riscos de edital, calcular seu lance máximo ou registrar despesas por voz em português.',
+      text: 'Olá! Sou a IA de análise imobiliária. Como posso ajudar seu investimento hoje? Você pode pedir sugestões de imóveis com alto deságio, analisar riscos de edital, calcular seu lance máximo ou registrar despesas por voz em português.',
       timestamp: 'Agora',
       provenance: 'DADO OFICIAL',
     },
@@ -181,7 +181,7 @@ export const AICopilot: React.FC<AICopilotProps> = ({
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h3 className="font-extrabold text-base tracking-tight text-white">Copilot de IA - G2 AUCTION</h3>
+                <h3 className="font-extrabold text-base tracking-tight text-white">Assistente IA</h3>
                 <span className="text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full flex items-center gap-1">
                   <ShieldCheck className="w-3 h-3" /> pt-BR Nativo
                 </span>

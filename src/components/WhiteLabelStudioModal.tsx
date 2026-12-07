@@ -66,7 +66,7 @@ const FEATURE_LABELS: { key: keyof TenantFeatures; label: string; desc: string }
   { key: 'ledger', label: 'Livro Caixa', desc: 'Controle financeiro de arrematação e obra' },
   { key: 'renovation', label: 'Campo & Obra', desc: 'Gestão de reforma para revenda' },
   { key: 'portfolio', label: 'Carteira & Performance', desc: 'Visão consolidada do investidor' },
-  { key: 'copilot', label: 'Copilot IA (Voz)', desc: 'Assistente inteligente de análise' },
+  { key: 'copilot', label: 'IA (Voz)', desc: 'Assistente inteligente de análise' },
   {
     key: 'bestOffersIa',
     label: 'Melhores Ofertas IA (Top 10 Liquidez)',
