@@ -23,6 +23,7 @@ export interface TenantPlanFeatures {
   portfolio: boolean;
   copilot: boolean;
   adminSync: boolean;
+  bestOffersIa?: boolean;
 }
 
 export interface PlanDefinition {
@@ -52,6 +53,7 @@ export const PLAN_CATALOG: Record<TenantPlan, PlanDefinition> = {
       portfolio: false,
       copilot: true,
       adminSync: false,
+      bestOffersIa: false,
     },
   },
   PRO: {
@@ -60,7 +62,7 @@ export const PLAN_CATALOG: Record<TenantPlan, PlanDefinition> = {
     monthlyPriceBrl: 1390,
     defaultAiCredits: 150,
     allowsCustomDomain: true,
-    summary: 'Tudo do Starter + Meus Imóveis (Livro Caixa & Obra), Área do Parceiro, Radar IA e Domínio Próprio.',
+    summary: 'Tudo do Starter + Melhores Ofertas IA (Top 10 por Liquidez), Meus Imóveis (Livro Caixa & Obra), Área do Parceiro e Domínio Próprio.',
     defaultFeatures: {
       map: true,
       journey: true,
@@ -70,6 +72,7 @@ export const PLAN_CATALOG: Record<TenantPlan, PlanDefinition> = {
       portfolio: false,
       copilot: true,
       adminSync: false,
+      bestOffersIa: true,
     },
   },
   ENTERPRISE: {
@@ -78,7 +81,7 @@ export const PLAN_CATALOG: Record<TenantPlan, PlanDefinition> = {
     monthlyPriceBrl: 2990,
     defaultAiCredits: 500,
     allowsCustomDomain: true,
-    summary: 'Tudo do Pro + Área do Investidor (Cotas SPE/SCP), 500 créditos IA/mês e suporte prioritário.',
+    summary: 'Tudo do Pro (incluindo Melhores Ofertas IA) + Área do Investidor (Cotas SPE/SCP), 500 créditos IA/mês e suporte prioritário.',
     defaultFeatures: {
       map: true,
       journey: true,
@@ -88,6 +91,7 @@ export const PLAN_CATALOG: Record<TenantPlan, PlanDefinition> = {
       portfolio: true,
       copilot: true,
       adminSync: false,
+      bestOffersIa: true,
     },
   },
 };

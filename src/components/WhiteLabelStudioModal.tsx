@@ -67,6 +67,11 @@ const FEATURE_LABELS: { key: keyof TenantFeatures; label: string; desc: string }
   { key: 'renovation', label: 'Campo & Obra', desc: 'Gestão de reforma para revenda' },
   { key: 'portfolio', label: 'Carteira & Performance', desc: 'Visão consolidada do investidor' },
   { key: 'copilot', label: 'Copilot IA (Voz)', desc: 'Assistente inteligente de análise' },
+  {
+    key: 'bestOffersIa',
+    label: 'Melhores Ofertas IA (Top 10 Liquidez)',
+    desc: 'Diferencial Pro/Enterprise: curadoria IA por liquidez Alta/Média/Baixa + validação de cidades',
+  },
   { key: 'adminSync', label: 'Painel Admin / Carga dos Bancos', desc: 'Exibe a aba técnica de sincronização e robôs' },
 ];
 
@@ -189,12 +194,17 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
     const nextActive = editSubStatus !== 'SUSPENDED' && editSubStatus !== 'CANCELED';
 
     // Atualiza imediatamente no ambiente ativo
+    const syncedFeatures = {
+      ...tenant.features,
+      bestOffersIa: Boolean(nextPlanMeta.defaultFeatures.bestOffersIa),
+    };
     updateTenant({
       plan: editPlan,
       subscriptionStatus: editSubStatus,
       trialEndsAt: resolvedTrialIso,
       aiCreditsLimit: nextPlanMeta.defaultAiCredits,
       active: nextActive,
+      features: syncedFeatures,
     });
 
     if (user?.isManager && UUID_REGEX.test(tenant.id)) {
@@ -204,6 +214,7 @@ export const WhiteLabelStudioModal: React.FC<WhiteLabelStudioModalProps> = ({ is
         trial_ends_at: resolvedTrialIso,
         ai_credits_limit: nextPlanMeta.defaultAiCredits,
         active: nextActive,
+        features: syncedFeatures,
       });
 
       if (!res.ok) {

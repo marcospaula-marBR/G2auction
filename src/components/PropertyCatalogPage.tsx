@@ -184,6 +184,8 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
     isCloudSynced: isFavoritesCloudSynced,
   } = useFavorites();
   const canShowAdminSyncTab = tenant.features.adminSync || Boolean(user?.isManager);
+  const canUseBestOffersIa = Boolean(user?.isManager || tenant.features.bestOffersIa !== false);
+  const [isBestOffersUpgradeOpen, setIsBestOffersUpgradeOpen] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'catalog' | 'sync'>('catalog');
   const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
   const [favoritePropertiesData, setFavoritePropertiesData] = useState<any[]>([]);
@@ -1243,17 +1245,36 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => handleRunBestOffers()}
+              onClick={() => {
+                if (!canUseBestOffersIa) {
+                  setIsBestOffersUpgradeOpen(true);
+                  return;
+                }
+                handleRunBestOffers();
+              }}
               disabled={loadingBestOffers}
               className={`font-black text-xs px-4 py-2.5 rounded-xl shadow-xs inline-flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50 ${
                 isBestOffersMode
                   ? 'bg-emerald-600 text-white ring-2 ring-emerald-200'
                   : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300'
               }`}
-              title="IA analisa liquidez das cidades e seleciona os 10 melhores imóveis para você validar"
+              title={
+                canUseBestOffersIa
+                  ? 'IA analisa liquidez das cidades e seleciona os 10 melhores imóveis para você validar'
+                  : 'Diferencial exclusivo dos planos Pro e Enterprise'
+              }
             >
-              <Sparkles className={`w-3.5 h-3.5 shrink-0 ${loadingBestOffers ? 'animate-spin' : ''}`} />
+              {canUseBestOffersIa ? (
+                <Sparkles className={`w-3.5 h-3.5 shrink-0 ${loadingBestOffers ? 'animate-spin' : ''}`} />
+              ) : (
+                <Lock className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+              )}
               <span>Melhores Ofertas IA (Top 10)</span>
+              {!canUseBestOffersIa && (
+                <span className="ml-0.5 px-1.5 py-0.5 rounded bg-slate-900 text-white text-[9px] font-black">
+                  PRO
+                </span>
+              )}
             </button>
 
             <button
@@ -1647,6 +1668,44 @@ export const PropertyCatalogPage: React.FC<PropertyCatalogPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* BANNER UPGRADE PRO PARA MELHORES OFERTAS IA (PLANO STARTER) */}
+      {isBestOffersUpgradeOpen && !canUseBestOffersIa && (
+        <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-3xl p-5 border border-indigo-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-md">
+          <div className="space-y-1">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase">
+              <Sparkles className="w-3 h-3" /> Diferencial dos Planos Pro &amp; Enterprise
+            </span>
+            <h3 className="text-sm sm:text-base font-black">
+              Melhores Ofertas IA (Top 10 por Liquidez Alta, Média e Baixa)
+            </h3>
+            <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+              Deixe a IA avaliar a liquidez de cada cidade, filtre livremente entre Alta, Média e Baixa Liquidez, valide as cidades de interesse e visualize os 10 melhores imóveis prontos para arremate.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenPlans && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsBestOffersUpgradeOpen(false);
+                  onOpenPlans();
+                }}
+                className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-sm"
+              >
+                Conhecer Plano Pro
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsBestOffersUpgradeOpen(false)}
+              className="px-3 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* PAINEL DE VALIDAÇÃO DE CIDADES — MELHORES OFERTAS IA (TOP 10) */}
       {isBestOffersMode && (

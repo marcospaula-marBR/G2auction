@@ -318,6 +318,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp, onOpenAuth
 
               const featureLines = [
                 `Até ${plan.defaultAiCredits} análises completas de IA / mês`,
+                ...(plan.defaultFeatures.bestOffersIa
+                  ? [
+                      'Diferencial: Melhores Ofertas IA — Top 10 por Liquidez (Alta/Média/Baixa) com seleção múltipla de cidades',
+                    ]
+                  : []),
                 plan.allowsCustomDomain
                   ? 'Domínio próprio + SSL + Marca White-Label completa'
                   : 'Subdomínio / Link dedicado com sua marca',
@@ -381,16 +386,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp, onOpenAuth
                     </div>
 
                     <ul className="space-y-2 pt-2 border-t border-slate-200/20 text-xs">
-                      {featureLines.map((line) => (
-                        <li key={line} className="flex items-start gap-2">
-                          <Check
-                            className={`w-4 h-4 shrink-0 mt-0.5 ${
-                              isPopular ? 'text-emerald-400' : 'text-emerald-600'
+                      {featureLines.map((line) => {
+                        const isDiff = line.startsWith('Diferencial:');
+                        return (
+                          <li
+                            key={line}
+                            className={`flex items-start gap-2 ${
+                              isDiff
+                                ? isPopular
+                                  ? 'bg-emerald-500/15 border border-emerald-400/40 rounded-xl p-2 font-bold text-emerald-100'
+                                  : 'bg-emerald-50 border border-emerald-200 rounded-xl p-2 font-bold text-emerald-950'
+                                : ''
                             }`}
-                          />
-                          <span>{line}</span>
-                        </li>
-                      ))}
+                          >
+                            <Check
+                              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                isPopular ? 'text-emerald-400' : 'text-emerald-600'
+                              }`}
+                            />
+                            <span>
+                              {isDiff && (
+                                <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black uppercase">
+                                  Diferencial {plan.id === 'PRO' ? 'PRO' : 'TOP'}
+                                </span>
+                              )}
+                              {isDiff ? line.replace(/^Diferencial:\s*/i, '') : line}
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
 

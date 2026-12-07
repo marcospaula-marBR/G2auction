@@ -42,6 +42,7 @@ function loadTsModule(relPath) {
 }
 
 const bestOffersService = loadTsModule('src/utils/bestOffersService.ts');
+const tenantBilling = loadTsModule('src/utils/tenantBilling.ts');
 
 const cities = [
   { key: 'sao paulo|SP', rating: 'ALTA' },
@@ -116,7 +117,14 @@ const allKeys = new Set(cities.map((c) => c.key));
   assert.equal(res.length, 0);
 }
 
-// 5. Contagem Vercel <= 12 (11 esperado)
+// 5. Verificar pacote Pro/Enterprise com diferencial bestOffersIa
+{
+  assert.equal(tenantBilling.PLAN_CATALOG.STARTER.defaultFeatures.bestOffersIa, false);
+  assert.equal(tenantBilling.PLAN_CATALOG.PRO.defaultFeatures.bestOffersIa, true);
+  assert.equal(tenantBilling.PLAN_CATALOG.ENTERPRISE.defaultFeatures.bestOffersIa, true);
+}
+
+// 6. Contagem Vercel <= 12 (11 esperado)
 {
   const apiDir = path.join(root, 'api');
   const fns = fs.readdirSync(apiDir).filter((f) => f.endsWith('.js') && !f.startsWith('_'));
