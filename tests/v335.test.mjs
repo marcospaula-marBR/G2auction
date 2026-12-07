@@ -178,6 +178,33 @@ const mockTenant = {
   assert.equal(av.activeMinimumPrice, 165000);
 }
 
+// 4b. Cronograma pareado com valores das praças + label de ocupação claro no PDF
+{
+  const pairedAuction = {
+    source: 'BRADESCO',
+    appraisal_value: 488937,
+    first_auction_value: 488937,
+    second_auction_value: 75718,
+    first_auction_date: '16/12/2030 às 15:08',
+    second_auction_date: '18/12/2030 às 15:08',
+    sale_modality: 'Leilão Extrajudicial',
+  };
+  const phase = auctionHelper.formatAuctionPhaseForPdf(pairedAuction);
+  assert.ok(
+    phase.scheduleDetail?.includes('16/12/2030') && phase.scheduleDetail?.includes('488.937'),
+    `1º Leilão deve trazer data + valor pareados: ${phase.scheduleDetail}`
+  );
+  assert.ok(
+    phase.scheduleDetail?.includes('18/12/2030') && phase.scheduleDetail?.includes('75.718'),
+    `2º Leilão deve trazer data + valor pareados: ${phase.scheduleDetail}`
+  );
+  const fullPdfSrc = fs.readFileSync(path.join(root, 'src', 'utils', 'locationFullReportPdf.ts'), 'utf8');
+  assert.ok(
+    fullPdfSrc.includes('Ocupação: Não informada'),
+    'locationFullReportPdf deve usar Ocupação: Não informada em vez de Desconhecido isolado'
+  );
+}
+
 // 5. Verificar contagem de Vercel Serverless Functions <= 12 (11 esperado)
 {
   const apiDir = path.join(root, 'api');

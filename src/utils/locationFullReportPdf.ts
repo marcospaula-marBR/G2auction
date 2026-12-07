@@ -329,7 +329,14 @@ export function computePropertyViabilityForReport(
       bankName: String(adapted.bankName || rawProperty?.source || 'CAIXA'),
       modality: String(rawProperty?.sale_modality || adapted.acquisitionType || 'Leilão'),
       category: String(rawProperty?.property_type || adapted.category || 'Imóvel'),
-      occupancyLabel: String(adapted.occupancyStatus || 'Desconhecido'),
+      occupancyLabel: (() => {
+        const rawOcc = String(adapted.occupancyStatus || '').trim();
+        const upOcc = rawOcc.toUpperCase();
+        if (upOcc === 'DESOCUPADO' || upOcc === 'VACANT') return 'Ocupação: Desocupado';
+        if (upOcc === 'OCUPADO' || upOcc === 'OCCUPIED') return 'Ocupação: Ocupado';
+        if (!rawOcc || upOcc === 'DESCONHECIDO' || upOcc === 'UNKNOWN') return 'Ocupação: Não informada';
+        return `Ocupação: ${rawOcc}`;
+      })(),
       financingLabel,
       addressFull: addressParts.join(' · '),
       city,
@@ -747,7 +754,13 @@ export function buildLocationFullReportHtml(
                 )}</span>`
               : ''
           }
-          ${pillHtml(propertyInfo.occupancyLabel, propertyInfo.occupancyLabel === 'Desocupado' ? 'ALTA' : 'MEDIA')}
+          ${
+            propertyInfo.occupancyLabel === 'Ocupação: Desocupado'
+              ? pillHtml(propertyInfo.occupancyLabel, 'ALTA')
+              : propertyInfo.occupancyLabel === 'Ocupação: Ocupado'
+              ? pillHtml(propertyInfo.occupancyLabel, 'MEDIA')
+              : `<span class="pill">${escapeHtml(propertyInfo.occupancyLabel)}</span>`
+          }
           <span class="pill">${escapeHtml(propertyInfo.financingLabel)}</span>
         </div>
         <div style="font-size:13px;font-weight:900;margin-bottom:2px;">${escapeHtml(propertyInfo.title)}</div>
@@ -805,16 +818,13 @@ export function buildLocationFullReportHtml(
 
     ${
       phase?.isApplicable
-        ? `<div class="subcard" style="margin-top:8px;background:${phaseColors.bg};border-color:${phaseColors.border};color:${phaseColors.fg};">
-            <strong>Fase do Leilão:</strong> ${escapeHtml(phase.phaseLabel)}
-            ${phase.scheduleDetail ? ` · <strong>Cronograma:</strong> ${escapeHtml(phase.scheduleDetail)}` : ''}
+        ? `<div class="subcard" style="margin-top:8px;background:${phaseColors.bg};border-color:${phaseColors.border};color:${phaseColors.fg};line-height:1.45;">
+            <div><strong>Fase do Leilão:</strong> ${escapeHtml(phase.phaseLabel)}</div>
             ${
-              phase.firstPriceValue &&
-              phase.secondPriceValue &&
-              phase.firstPriceValue !== phase.secondPriceValue
-                ? ` · <span>1ª Praça: ${escapeHtml(formatCurrencyBRL(phase.firstPriceValue))} | 2ª Praça: ${escapeHtml(
-                    formatCurrencyBRL(phase.secondPriceValue)
-                  )}</span>`
+              phase.scheduleDetail
+                ? `<div style="margin-top:3px;"><strong>Cronograma &amp; Valores:</strong> ${escapeHtml(
+                    phase.scheduleDetail
+                  )}</div>`
                 : ''
             }
           </div>`

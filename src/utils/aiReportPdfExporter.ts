@@ -158,7 +158,9 @@ export function buildAiInvestmentReportHtml(
                   ? `<div style="margin-top:3px;font-size:9px;color:#075985;background:#e0f2fe;border:1px solid #bae6fd;border-radius:6px;padding:2px 7px;display:inline-block;font-weight:700;">Fase: ${escapeHtml(
                       phase.phaseLabel
                     )}${phase.scheduleDetail ? ` · ${escapeHtml(phase.scheduleDetail)}` : ''}${
-                      phase.activePhase === 'FIRST' && phase.activeMinimumPrice > 0
+                      phase.activePhase === 'FIRST' &&
+                      phase.activeMinimumPrice > 0 &&
+                      !(phase.scheduleDetail || '').includes('R$')
                         ? ` · Lance 1ª Fase: ${escapeHtml(formatCurrencyBRL(phase.activeMinimumPrice))}`
                         : ''
                     }</div>`

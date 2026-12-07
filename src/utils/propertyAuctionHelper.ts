@@ -1081,9 +1081,14 @@ export interface AuctionPhasePdfInfo {
   isAuction: boolean;
 }
 
+function formatBrlForSchedule(val?: number | null): string | null {
+  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return null;
+  return `R$ ${Math.round(val).toLocaleString('pt-BR')}`;
+}
+
 /**
  * Determina a Fase do Leilão (1ª Praça, 2ª Praça Ativa, 2 Praças, Venda Online/Compra Direta)
- * e datas formatadas para exibição limpa nos relatórios em PDF.
+ * e datas + valores pareados para exibição limpa nos relatórios em PDF.
  */
 export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
   if (!prop || typeof prop !== 'object') {
@@ -1112,6 +1117,9 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
   const d1 = av.formattedFirstAuctionDate || null;
   const d2 = av.formattedSecondAuctionDate || null;
   const dMain = av.formattedMainAuctionDate || null;
+  const p1 = formatBrlForSchedule(av.firstAuctionValue);
+  const p2 = formatBrlForSchedule(av.secondAuctionValue);
+  const pActive = formatBrlForSchedule(av.activeMinimumPrice);
 
   const baseActive = {
     activePhase: av.activePhase,
@@ -1123,15 +1131,21 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
 
   if (av.hasBoth) {
     if (av.activePhase === 'FIRST') {
-      const dates: string[] = [];
-      if (d1) dates.push(`1º Leilão: ${d1}`);
-      if (d2) dates.push(`2º Leilão: ${d2}`);
-      if (dates.length === 0 && dMain) dates.push(`Prazo: ${dMain}`);
+      const stages: string[] = [];
+      if (d1 || p1) {
+        stages.push(`1º Leilão: ${[d1, p1].filter(Boolean).join(' — ')}`);
+      }
+      if (d2 || p2) {
+        stages.push(`2º Leilão: ${[d2, p2].filter(Boolean).join(' — ')}`);
+      }
+      if (stages.length === 0 && dMain) {
+        stages.push(`Prazo: ${dMain}${pActive ? ` — ${pActive}` : ''}`);
+      }
 
       return {
         isApplicable: true,
         phaseLabel: '1º Leilão Ativo (Próxima Praça · 1ª Fase)',
-        scheduleDetail: dates.length > 0 ? dates.join(' · ') : null,
+        scheduleDetail: stages.length > 0 ? stages.join(' | ') : null,
         firstPriceValue: av.firstAuctionValue,
         secondPriceValue: av.secondAuctionValue,
         tone: 'sky',
@@ -1140,14 +1154,22 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
     }
 
     if (av.firstAuctionExpired) {
+      const stages: string[] = [];
+      if (d2) {
+        stages.push(`2ª Praça até ${d2}${p2 ? ` — ${p2}` : ''}`);
+      } else if (dMain) {
+        stages.push(`Data ativa: ${dMain}${p2 ? ` — ${p2}` : ''}`);
+      } else if (p2) {
+        stages.push(`2ª Praça: ${p2}`);
+      }
+      if (p1 && p1 !== p2) {
+        stages.push(`1ª Praça encerrada: ${p1}`);
+      }
+
       return {
         isApplicable: true,
         phaseLabel: '2º Leilão Ativo (1ª Praça encerrada)',
-        scheduleDetail: d2
-          ? `2ª Praça até ${d2}`
-          : dMain
-          ? `Data ativa: ${dMain}`
-          : null,
+        scheduleDetail: stages.length > 0 ? stages.join(' | ') : null,
         firstPriceValue: av.firstAuctionValue,
         secondPriceValue: av.secondAuctionValue,
         tone: 'amber',
@@ -1155,15 +1177,21 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
       };
     }
 
-    const dates: string[] = [];
-    if (d1) dates.push(`1º Leilão: ${d1}`);
-    if (d2) dates.push(`2º Leilão: ${d2}`);
-    if (dates.length === 0 && dMain) dates.push(`Prazo: ${dMain}`);
+    const stages: string[] = [];
+    if (d1 || p1) {
+      stages.push(`1º Leilão: ${[d1, p1].filter(Boolean).join(' — ')}`);
+    }
+    if (d2 || p2) {
+      stages.push(`2º Leilão: ${[d2, p2].filter(Boolean).join(' — ')}`);
+    }
+    if (stages.length === 0 && dMain) {
+      stages.push(`Prazo: ${dMain}${pActive ? ` — ${pActive}` : ''}`);
+    }
 
     return {
       isApplicable: true,
       phaseLabel: '2º Leilão (2ª Fase)',
-      scheduleDetail: dates.length > 0 ? dates.join(' · ') : null,
+      scheduleDetail: stages.length > 0 ? stages.join(' | ') : null,
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
       tone: 'amber',
@@ -1172,10 +1200,16 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
   }
 
   if (av.activePhase === 'SECOND' || d2 || /2[º°o]?\s*(leilao|praca)/i.test(modLower)) {
+    const pricePart = p2 || pActive;
+    const baseDate = d2 ? `Data: ${d2}` : dMain ? `Data: ${dMain}` : null;
     return {
       isApplicable: true,
       phaseLabel: '2º Leilão (2ª Fase)',
-      scheduleDetail: d2 ? `Data: ${d2}` : dMain ? `Data: ${dMain}` : null,
+      scheduleDetail: baseDate
+        ? `${baseDate}${pricePart ? ` — ${pricePart}` : ''}`
+        : pricePart
+        ? `Lance mínimo: ${pricePart}`
+        : null,
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
       tone: 'amber',
@@ -1184,10 +1218,16 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
   }
 
   if (av.activePhase === 'FIRST' || d1 || /1[º°o]?\s*(leilao|praca)/i.test(modLower)) {
+    const pricePart = p1 || pActive;
+    const baseDate = d1 ? `Data: ${d1}` : dMain ? `Data: ${dMain}` : null;
     return {
       isApplicable: true,
       phaseLabel: '1º Leilão (1ª Fase)',
-      scheduleDetail: d1 ? `Data: ${d1}` : dMain ? `Data: ${dMain}` : null,
+      scheduleDetail: baseDate
+        ? `${baseDate}${pricePart ? ` — ${pricePart}` : ''}`
+        : pricePart
+        ? `Lance mínimo: ${pricePart}`
+        : null,
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
       tone: 'sky',
@@ -1199,7 +1239,7 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
     return {
       isApplicable: true,
       phaseLabel: modRaw || 'Venda Online / Edital',
-      scheduleDetail: dMain ? `Prazo: ${dMain}` : null,
+      scheduleDetail: dMain ? `Prazo: ${dMain}${pActive ? ` — ${pActive}` : ''}` : null,
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
       tone: /direta|online/i.test(modLower) ? 'emerald' : 'slate',
@@ -1211,7 +1251,7 @@ export function formatAuctionPhaseForPdf(prop: any): AuctionPhasePdfInfo {
     return {
       isApplicable: true,
       phaseLabel: modRaw || 'Praça Única / Edital',
-      scheduleDetail: `Data do leilão: ${dMain}`,
+      scheduleDetail: `Data do leilão: ${dMain}${pActive ? ` — ${pActive}` : ''}`,
       firstPriceValue: av.firstAuctionValue,
       secondPriceValue: av.secondAuctionValue,
       tone: 'sky',

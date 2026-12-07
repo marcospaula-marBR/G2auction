@@ -53,7 +53,7 @@ import {
 import { validateShareToken, type ShareTokenValidationResult } from './utils/shareTokensService';
 import { Building2, Users, PieChart, Route, Landmark, CheckCircle2, AlertCircle, X, RefreshCw, Sparkles, Lock, Clock, FileText } from 'lucide-react';
 
-const APP_VERSION = 'v3.39.2';
+const APP_VERSION = 'v3.39.3';
 const INTRO_SEEN_KEY = 'auction_intro_seen_v1';
 
 function AppContent() {
